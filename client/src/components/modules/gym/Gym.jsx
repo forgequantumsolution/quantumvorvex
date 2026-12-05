@@ -16,6 +16,9 @@ import { SellPlanModal, PaymentModal, PlanModal } from './GymModals'
 import { useToast } from '../../../hooks/useToast'
 import { useCan } from '../../../hooks/useCan'
 import { gymApi } from '../../../api/client'
+import useDateRange from '../../../hooks/useDateRange'
+import useExport from '../../../hooks/useExport'
+import { fetchAllPages } from '../../../utils/exportTable'
 import { formatCurrency } from '../../../utils/format'
 import { MEMBER_TABS, daysLeftLabel, durationLabel, shortDate, initials } from './gymUtils'
 
@@ -77,10 +80,15 @@ export default function Gym() {
     return () => clearTimeout(id)
   }, [query])
 
+  // Header from / to filter (members / customers list, dashboard money and new people).
+  const dates = useDateRange('gym')
+  useEffect(() => { setPage(1) }, [dates.paramsKey])
+
   const loadDash = useCallback(async () => {
     setDashLoading(true)
-    try { const { data } = await gymApi.dashboard(); setDash(data) } catch { /* KPI cards show — */ } finally { setDashLoading(false) }
-  }, [])
+    try { const { data } = await gymApi.dashboard(dates.params); setDash(data) } catch { /* KPI cards show — */ } finally { setDashLoading(false) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dates.paramsKey])
   const loadPlans = useCallback(async () => {
     try { const { data } = await gymApi.plans(); setPlans(data.plans) } catch { /* plans stay as they were */ } finally { setPlansLoaded(true) }
   }, [])
@@ -88,14 +96,43 @@ export default function Gym() {
     const id = ++reqId.current
     if (!quiet) setLoading(true)
     try {
-      const { data } = await gymApi.members({ tab, search, page, pageSize: PAGE_SIZE })
+      const { data } = await gymApi.members({ tab, search, page, pageSize: PAGE_SIZE, ...dates.params })
       if (id === reqId.current) { setList(data); setError('') }
     } catch (e) {
       if (id === reqId.current) setError(e.response?.data?.message || t('toast.failed'))
     } finally {
       if (id === reqId.current) setLoading(false)
     }
-  }, [tab, search, page, t])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, search, page, t, dates.paramsKey])
+
+  // Export (Excel / CSV): every member matching the tab, search and dates.
+  const exp = useExport(async () => ({
+    filename: 'gym-members', sheet: 'Gym members', title: t('title'), dates,
+    rows: await fetchAllPages(async (p, size) => {
+      const { data } = await gymApi.members({ tab, search, page: p, pageSize: size, ...dates.params })
+      return { rows: data.members || [], total: data.total }
+    }),
+    info: [['Tab', t(`tabs.${tab}`)], ['Search', search]],
+    columns: [
+      { header: 'Member no', value: (m) => m.memberNo },
+      { header: 'Name', value: (m) => m.name, width: 24 },
+      { header: 'Phone', value: (m) => m.phone },
+      { header: 'Email', value: (m) => m.email, width: 22 },
+      { header: 'Gender', value: (m) => (m.gender ? t(`genders.${m.gender}`) : '') },
+      { header: 'Goal', value: (m) => (m.goal ? t(`goals.${m.goal}`) : '') },
+      { header: 'Room', value: (m) => m.guest?.room?.number || '' },
+      { header: 'Source', value: (m) => (m.source ? t(`sources.${m.source}`, { defaultValue: m.source }) : '') },
+      { header: 'Joined', value: (m) => m.joinedAt, type: 'date' },
+      { header: 'Status', value: (m) => t(`status.${m.status}`, { defaultValue: m.status }) },
+      { header: 'Current plan', value: (m) => m.current?.planName, width: 20 },
+      { header: 'Plan start', value: (m) => m.current?.startDate, type: 'date' },
+      { header: 'Plan end', value: (m) => m.current?.endDate, type: 'date' },
+      { header: 'Days left', value: (m) => (m.current ? m.daysLeft : ''), type: 'number' },
+      { header: 'Due', value: (m) => m.due, type: 'money' },
+      { header: 'Notes', value: (m) => m.notes, width: 28 },
+    ],
+  }))
 
   useEffect(() => { loadDash(); loadPlans() }, [loadDash, loadPlans])
   useEffect(() => { if (view === 'members') loadMembers() }, [view, loadMembers])
@@ -119,11 +156,13 @@ export default function Gym() {
       hint: k ? t('kpi.activeHint', { total: k.total }) : undefined, progress: k?.total ? (k.active / k.total) * 100 : undefined },
     { id: 'expiring', icon: <LuClock />, tone: 'amber', label: t('kpi.expiring'), value: k?.expiring ?? '—',
       hint: k ? t('kpi.expiringHint', { count: k.expiredRecently }) : undefined },
-    { id: 'revenue', icon: <LuIndianRupee />, tone: 'gold', label: t('kpi.revenue'), value: k ? formatCurrency(k.revenueThisMonth) : '—',
-      trend: k?.revenueTrend ?? undefined, hint: k ? t('kpi.revenueHint', { amount: formatCurrency(k.revenueLastMonth) }) : undefined },
+    { id: 'revenue', icon: <LuIndianRupee />, tone: 'gold', label: k?.rangeActive ? t('dateRange.revenue') : t('kpi.revenue'),
+      value: k ? formatCurrency(k.rangeActive ? k.revenueInRange : k.revenueThisMonth) : '—',
+      trend: k?.rangeActive ? undefined : (k?.revenueTrend ?? undefined),
+      hint: k && !k.rangeActive ? t('kpi.revenueHint', { amount: formatCurrency(k.revenueLastMonth) }) : undefined },
     { id: 'dues', icon: <LuWallet />, tone: 'red', label: t('kpi.dues'), value: k ? formatCurrency(k.duesAmount) : '—',
       hint: k ? t('kpi.duesHint', { count: k.duesMembers }) : undefined },
-    { id: 'new', icon: <LuUserPlus />, tone: 'blue', label: t('kpi.new'), value: k?.newThisMonth ?? '—', hint: t('kpi.newHint') },
+    { id: 'new', icon: <LuUserPlus />, tone: 'blue', label: k?.rangeActive ? t('dateRange.new') : t('kpi.new'), value: (k?.rangeActive ? k.newInRange : k?.newThisMonth) ?? '—', hint: t('kpi.newHint') },
     { id: 'renewal', icon: <LuRepeat />, tone: 'purple', label: t('kpi.renewal'), value: k?.renewalRate == null ? '—' : `${k.renewalRate}%`,
       hint: k ? (k.renewalBase ? t('kpi.renewalHint', { count: k.renewalBase }) : t('kpi.renewalNone')) : undefined },
   ]
@@ -192,12 +231,14 @@ export default function Gym() {
 
   return (
     <PageWrapper
+      dateRange={view === 'dashboard' || view === 'members' ? dates.filter : null}
       title={t('title')}
       subtitle={k ? t('subtitle', { active: k.active, plans: k.activePlans }) : t('subtitleLoading')}
       search={view === 'members' ? { value: query, onChange: setQuery, placeholder: t('searchPlaceholder') } : null}
       headerActions={[
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: dashLoading, onClick: refreshAll },
         ...VIEWS.map((id) => ({ id: `view-${id}`, label: t(`views.${id}`), icon: VIEW_ICONS[id], variant: 'icon', active: view === id, onClick: () => setView(id) })),
+        view === 'members' && exp.action,
         primary,
       ]}
       stats={kpis.map((kp) => (

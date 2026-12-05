@@ -14,7 +14,9 @@ import { roomsApi } from '../../../api/client'
 import { useToast } from '../../../hooks/useToast'
 import { useCan } from '../../../hooks/useCan'
 import { usePageHeader, useUiActions } from '../../../store/hooks'
-import { bedOccupancy, hasBedStays, isBedRoom } from '../../../utils/beds'
+import useExport from '../../../hooks/useExport'
+import { fetchAllPages } from '../../../utils/exportTable'
+import { bedLabel, bedOccupancy, hasBedStays, isBedRoom } from '../../../utils/beds'
 import { formatDate } from '../../../utils/format'
 import { appLocale } from '../../../i18n'
 
@@ -33,6 +35,10 @@ const normalizeRoom = (r) => ({
   bedMonthlyRate: r.bedMonthlyRate,
   bookings: r.bookings || [],
 })
+
+// "Name (bed B)" for the room's live stays matching `pick`, for the export.
+const stayList = (room, pick) => (room.bookings || []).filter(pick)
+  .map((b) => `${b.guestName}${b.bedNo ? ` (bed ${bedLabel(b.bedNo)})` : ''}`).join(', ')
 
 // Public URL a guest reaches when scanning the room's maintenance QR.
 const reportUrl = (qrToken) =>
@@ -747,6 +753,37 @@ export default function Rooms() {
   const bedsTotal = stats.beds.total
   const bedsTaken = stats.beds.taken
 
+  // Export (Excel / CSV): every room matching the status, floor and search.
+  const exp = useExport(async () => ({
+    filename: 'rooms', sheet: 'Rooms', title: t('title'),
+    rows: await fetchAllPages(async (p, size) => {
+      const { data } = await roomsApi.getAll({
+        page: p, pageSize: size,
+        ...(filter !== 'all' && { status: filter }),
+        ...(floor !== 'all' && { floor }),
+        ...(query && { q: query }),
+      })
+      return { rows: (data.rooms || []).map(normalizeRoom), total: data.total }
+    }),
+    info: [['Status', filter !== 'all' ? filter : ''], ['Floor', floor !== 'all' ? floor : ''], ['Search', query]],
+    columns: [
+      { header: 'Room', value: (r) => r.number },
+      { header: 'Floor', value: (r) => r.floor, type: 'number' },
+      { header: 'Type', value: (r) => r.type },
+      { header: 'Status', value: (r) => r.status },
+      { header: 'Rent mode', value: (r) => (isBedRoom(r) ? 'Per bed' : 'Whole room') },
+      { header: 'Beds', value: (r) => r.bedCount, type: 'number' },
+      { header: 'Daily rate', value: (r) => r.dailyRate, type: 'money' },
+      { header: 'Monthly rate', value: (r) => r.monthlyRate, type: 'money' },
+      { header: 'Bed daily rate', value: (r) => r.bedDailyRate, type: 'money' },
+      { header: 'Bed monthly rate', value: (r) => r.bedMonthlyRate, type: 'money' },
+      { header: 'Current occupants', value: (r) => stayList(r, (b) => b.status === 'CheckedIn'), width: 30 },
+      { header: 'Occupant phones', value: (r) => (r.bookings || []).filter((b) => b.status === 'CheckedIn').map((b) => b.guestPhone).filter(Boolean).join(', '), width: 22 },
+      { header: 'Booked / upcoming', value: (r) => stayList(r, (b) => b.status !== 'CheckedIn'), width: 30 },
+      { header: 'Live bookings', value: (r) => (r.bookings || []).length, type: 'number' },
+    ],
+  }))
+
   usePageHeader({
     title: t('title'),
     subtitle: propertyTotal ? `${t('roomsCount', { count: propertyTotal })} · ${t('floorsCount', { count: floors.length })}` : t('subtitleEmpty'),
@@ -760,6 +797,7 @@ export default function Rooms() {
       { id: 'view-grid', label: t('view.floor'), icon: <LuLayoutGrid />, variant: 'icon', active: view === 'grid', onClick: () => setView('grid') },
       { id: 'view-kanban', label: t('view.board'), icon: <LuColumns3 />, variant: 'icon', active: view === 'kanban', onClick: () => setView('kanban') },
       { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: load },
+      exp.action,
       { id: 'add', label: t('addRoom'), icon: <LuPlus />, variant: 'primary', onClick: () => setShowAddModal(true) },
     ],
   })

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
-import { LuTrash2, LuReceipt, LuBell, LuWallet, LuClock, LuCircleAlert, LuPercent, LuRefreshCw, LuDownload, LuCalendarClock, LuPlus } from 'react-icons/lu'
+import { LuTrash2, LuReceipt, LuBell, LuWallet, LuClock, LuCircleAlert, LuPercent, LuRefreshCw, LuCalendarClock, LuPlus } from 'react-icons/lu'
 import { PageWrapper, StatCard, DataTable, TableCard, FilterTabs, EmptyState, useWhatsAppComposer, waMenuItem } from '../../ui-tw'
 import ActionMenu from '../../ui-tw/ActionMenu'
 import Modal from '../../ui/Modal'
@@ -10,6 +10,9 @@ import { useToast } from '../../../hooks/useToast'
 import { useAppSelector } from '../../../store/hooks'
 import { billingApi, guestsApi, remindersApi } from '../../../api/client'
 import { formatCurrency, formatDate } from '../../../utils/format'
+import useDateRange from '../../../hooks/useDateRange'
+import useExport from '../../../hooks/useExport'
+import { fetchAllPages } from '../../../utils/exportTable'
 import { PaymentClaimsBanner } from './PaymentClaims'
 
 // Flatten an API invoice (guest is a relation) to the flat shape the UI renders.
@@ -815,11 +818,19 @@ export default function Billing() {
   const [showGenerate, setShowGenerate]     = useState(false)
 
   // Query params shared by the list fetch and the "export all" action.
+  // From / to filter in the header: invoice date. The list, the stat cards and
+  // the export all follow it.
+  const dates = useDateRange('billing')
+  const dateParams = dates.params
+  useEffect(() => { setPage(1) }, [dates.paramsKey])
+
   const listParams = useCallback((extra = {}) => ({
     search: debouncedSearch || undefined,
     status: statusFilter !== 'All' ? statusFilter : undefined,
+    ...dateParams,
     ...extra,
-  }), [debouncedSearch, statusFilter])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [debouncedSearch, statusFilter, dates.paramsKey])
 
   // Debounce the search box; a new query resets to the first page.
   useEffect(() => {
@@ -844,7 +855,7 @@ export default function Billing() {
 
   const loadStats = useCallback(async () => {
     try {
-      const { data } = await billingApi.getStats()
+      const { data } = await billingApi.getStats(dateParams)
       setStats({
         collected: data.collected || 0,
         gstCollected: data.gstCollected || 0,
@@ -855,7 +866,8 @@ export default function Billing() {
         overdueCount: data.overdueCount || 0,
       })
     } catch { /* non-critical; the list error banner covers outages */ }
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dates.paramsKey])
 
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { loadStats() }, [loadStats])
@@ -943,29 +955,33 @@ export default function Billing() {
     }
   }
 
-  // Export every invoice matching the current filters (not just the visible page).
-  const handleExportCSV = async () => {
-    let list = []
-    try {
-      const { data } = await billingApi.getAll(listParams())
-      list = (data.invoices || []).map(normalizeInvoice)
-    } catch {
-      addToast(t('toast.exportFailed'), 'error')
-      return
-    }
-    const headers = ['Invoice No', 'Guest', 'Room', 'Period', 'Rent', 'Food', 'Amenities', 'GST', 'Total', 'Status', 'Created', 'Paid On']
-    const rows = list.map(inv => [
-      inv.invoiceNo, inv.guest, inv.room, inv.period,
-      inv.rent, inv.food, inv.amenities, inv.gstAmount, inv.total,
-      inv.status, inv.createdAt, inv.paidAt || '',
-    ])
-    const csv = [headers, ...rows].map(r => r.map(v => `"${v}"`).join(',')).join('\n')
-    const blob = new Blob([csv], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a'); a.href = url; a.download = 'invoices.csv'; a.click()
-    URL.revokeObjectURL(url)
-    addToast(t('toast.exported'), 'success')
-  }
+  // Export (Excel / CSV): every invoice matching the status, search and dates.
+  const exp = useExport(async () => ({
+    filename: 'invoices', sheet: 'Invoices', title: t('title'), dates,
+    rows: await fetchAllPages(async (p, size) => {
+      const { data } = await billingApi.getAll(listParams({ page: p, pageSize: size }))
+      return { rows: (data.invoices || []).map(normalizeInvoice), total: data.total }
+    }),
+    info: [['Search', debouncedSearch], ['Status', statusFilter !== 'All' ? statusFilter : '']],
+    columns: [
+      { header: 'Invoice no', value: (i) => i.invoiceNo },
+      { header: 'Guest', value: (i) => i.guest, width: 24 },
+      { header: 'Phone', value: (i) => i.phone },
+      { header: 'Room', value: (i) => i.room },
+      { header: 'Period', value: (i) => i.period, width: 22 },
+      { header: 'Rent', value: (i) => i.rent, type: 'money' },
+      { header: 'Food', value: (i) => i.food, type: 'money' },
+      { header: 'Amenities', value: (i) => i.amenities, type: 'money' },
+      { header: 'GST %', value: (i) => i.gstRate, type: 'number' },
+      { header: 'GST', value: (i) => i.gstAmount, type: 'money' },
+      { header: 'Total', value: (i) => i.total, type: 'money' },
+      { header: 'Paid', value: (i) => i.amountPaid, type: 'money' },
+      { header: 'Balance', value: (i) => Math.max(0, (i.total || 0) - (i.amountPaid || 0)), type: 'money' },
+      { header: 'Status', value: (i) => i.status },
+      { header: 'Created', value: (i) => i.createdAt, type: 'date' },
+      { header: 'Paid on', value: (i) => i.paidAt, type: 'date' },
+    ],
+  }))
 
   // ── Invoice columns (table from xl up, stacked cards below) ────────────────
   const money = (v) => <span className="t-xs text-ink2 font-mono">{formatCurrency(v)}</span>
@@ -1042,6 +1058,7 @@ export default function Billing() {
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
     <PageWrapper
+      dateRange={activeTab === 'invoices' ? dates.filter : null}
       title={t('title')}
       subtitle={t('subtitle')}
       // Search and buttons belong to the Invoices tab; Ledger and Cash Register
@@ -1049,7 +1066,7 @@ export default function Billing() {
       search={activeTab === 'invoices' ? { value: search, onChange: setSearch, placeholder: t('searchPlaceholder') } : null}
       headerActions={activeTab === 'invoices' ? [
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: reload },
-        { id: 'export', label: t('common:exportCsv'), icon: <LuDownload />, onClick: handleExportCSV },
+        exp.action,
         // PG rent is billed automatically each day; this runs it now.
         { id: 'pg-rent', label: billingRent ? t('actions.billing') : t('actions.billPgRent'), icon: <LuCalendarClock />, disabled: billingRent, onClick: handleBillPgRent },
         { id: 'generate', label: t('actions.generateInvoice'), icon: <LuPlus />, variant: 'primary', onClick: () => setShowGenerate(true) },

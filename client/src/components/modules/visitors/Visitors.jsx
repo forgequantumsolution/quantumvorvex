@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import {
-  LuPlus, LuRefreshCw, LuDownload, LuQrCode, LuUsers, LuHourglass, LuCalendarClock, LuDoorOpen,
+  LuPlus, LuRefreshCw, LuQrCode, LuUsers, LuHourglass, LuCalendarClock, LuDoorOpen,
   LuEye, LuLogIn, LuLogOut, LuX, LuShieldBan, LuScanQrCode, LuPencil,
 } from 'react-icons/lu'
 import { PageWrapper, StatCard, TableCard, DataTable, Button, EmptyState } from '../../ui-tw'
@@ -13,9 +13,11 @@ import VisitorQrModal from './VisitorQrModal'
 import { useToast } from '../../../hooks/useToast'
 import { useCan } from '../../../hooks/useCan'
 import { usePrimaryAction, useAppSelector } from '../../../store/hooks'
+import useDateRange from '../../../hooks/useDateRange'
 import { visitorsApi } from '../../../api/client'
 import { formatDate } from '../../../utils/format'
-import { downloadCsv } from '../expenses/expenseUtils'
+import useExport from '../../../hooks/useExport'
+import { fetchAllPages } from '../../../utils/exportTable'
 import { STATUS_TONE, formatWhen, formatDuration, printBadge } from './visitorUtils'
 
 const PAGE_SIZE = 25
@@ -114,6 +116,8 @@ export default function Visitors() {
   const canManage = useCan('visitors', 'MANAGE')
   const hotelName = useAppSelector((s) => s.hotel.hotelName)
 
+  const dates = useDateRange('visitors')
+  const dateParams = dates.params
   const [tab, setTab] = useState('today')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
@@ -122,7 +126,6 @@ export default function Visitors() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState(null)
-  const [exporting, setExporting] = useState(false)
   // Modals
   const [editing, setEditing] = useState(null) // {} new · visitor edit
   const [viewing, setViewing] = useState(null)
@@ -143,7 +146,7 @@ export default function Visitors() {
     const id = ++reqId.current
     if (!quiet) setLoading(true)
     try {
-      const { data } = await visitorsApi.list({ tab, search: search || undefined, page, limit: PAGE_SIZE })
+      const { data } = await visitorsApi.list({ tab, search: search || undefined, ...dateParams, page, limit: PAGE_SIZE })
       if (id !== reqId.current) return
       setList(data); setError('')
       // Keep the open details in step with the list.
@@ -153,8 +156,9 @@ export default function Visitors() {
     } finally {
       if (id === reqId.current && !quiet) setLoading(false)
     }
-  }, [tab, search, page, t])
+  }, [tab, search, page, t, dates.paramsKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => { setPage(1) }, [dates.paramsKey])
   useEffect(() => { load() }, [load])
 
   // Live: poll while the page is visible; tick the "inside for" durations.
@@ -212,29 +216,36 @@ export default function Visitors() {
     load({ quiet: true })
   }
 
-  const exportCsv = async () => {
-    setExporting(true)
-    try {
-      const rows = []
-      for (let p = 1; p <= 25; p++) {
-        const { data } = await visitorsApi.list({ tab, search: search || undefined, page: p, limit: 200 })
-        rows.push(...data.visitors)
-        if (rows.length >= data.total || !data.visitors.length) break
-      }
-      downloadCsv(`visitors-${tab}-${new Date().toISOString().slice(0, 10)}.csv`,
-        ['Pass no', 'Name', 'Mobile', 'Email', 'Company', 'Purpose', 'Whom to meet', 'Room', 'People with them', 'ID type', 'ID (last 4)', 'Vehicle', 'Source', 'Status', 'Registered', 'Checked in', 'Checked out', 'Time inside', 'Notes'],
-        rows.map((v) => [
-          v.passNo, v.name, v.phone, v.email, v.company, t(`purposes.${v.purpose}`), v.hostName, v.roomNumber, v.companions,
-          v.idType ? t(`idTypes.${v.idType}`) : '', v.idNumber, v.vehicleNo, t(`source.${v.source}`), t(`status.${v.status}`),
-          v.createdAt && new Date(v.createdAt).toLocaleString(), v.checkInAt && new Date(v.checkInAt).toLocaleString(),
-          v.checkOutAt && new Date(v.checkOutAt).toLocaleString(), v.checkInAt ? formatDuration(v.checkInAt, v.checkOutAt || new Date()) : '', v.notes,
-        ]))
-    } catch {
-      toast(t('toast.failed'), 'error')
-    } finally {
-      setExporting(false)
-    }
-  }
+  // Export (Excel / CSV): every visitor matching the tab, search and dates.
+  const exp = useExport(async () => ({
+    filename: 'visitors', sheet: 'Visitors', title: t('title'), dates,
+    rows: await fetchAllPages(async (p, size) => {
+      const { data } = await visitorsApi.list({ tab, search: search || undefined, page: p, limit: size, ...dateParams })
+      return { rows: data.visitors || [], total: data.total }
+    }),
+    info: [['Tab', t(`tabs.${tab}`, { defaultValue: tab })], ['Search', search]],
+    columns: [
+      { header: 'Pass no', value: (v) => v.passNo },
+      { header: 'Name', value: (v) => v.name, width: 24 },
+      { header: 'Mobile', value: (v) => v.phone },
+      { header: 'Email', value: (v) => v.email, width: 22 },
+      { header: 'Company', value: (v) => v.company, width: 20 },
+      { header: 'Purpose', value: (v) => t(`purposes.${v.purpose}`, { defaultValue: v.purpose || '' }) },
+      { header: 'Whom to meet', value: (v) => v.hostName, width: 20 },
+      { header: 'Room', value: (v) => v.roomNumber },
+      { header: 'People with them', value: (v) => v.companions, type: 'number' },
+      { header: 'ID type', value: (v) => (v.idType ? t(`idTypes.${v.idType}`, { defaultValue: v.idType }) : '') },
+      { header: 'ID number', value: (v) => v.idNumber },
+      { header: 'Vehicle', value: (v) => v.vehicleNo },
+      { header: 'Source', value: (v) => t(`source.${v.source}`, { defaultValue: v.source || '' }) },
+      { header: 'Status', value: (v) => t(`status.${v.status}`, { defaultValue: v.status || '' }) },
+      { header: 'Registered', value: (v) => v.createdAt, type: 'datetime' },
+      { header: 'Checked in', value: (v) => v.checkInAt, type: 'datetime' },
+      { header: 'Checked out', value: (v) => v.checkOutAt, type: 'datetime' },
+      { header: 'Time inside', value: (v) => (v.checkInAt ? formatDuration(v.checkInAt, v.checkOutAt || new Date()) : '') },
+      { header: 'Notes', value: (v) => v.notes, width: 28 },
+    ],
+  }))
 
   const c = list.counts
   const kpis = [
@@ -311,11 +322,12 @@ export default function Visitors() {
   return (
     <PageWrapper
       title={t('title')}
+      dateRange={dates.filter}
       subtitle={t('subtitle', { date: formatDate(new Date(), { weekday: 'short' }) })}
       search={{ value: query, onChange: setQuery, placeholder: t('searchPlaceholder') }}
       headerActions={[
         { id: 'qr', label: t('propertyQr'), icon: <LuQrCode />, onClick: () => setShowQr(true) },
-        { id: 'export', label: t('exportCsv'), icon: <LuDownload />, disabled: exporting || loading, onClick: exportCsv },
+        exp.action,
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: () => load() },
         canManage && { id: 'add', label: t('addVisitor'), icon: <LuPlus />, variant: 'primary', onClick: openNew },
       ]}

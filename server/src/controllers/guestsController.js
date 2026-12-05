@@ -1,5 +1,6 @@
 import path from 'path'
 import prisma from '../utils/prisma.js'
+import { spanWhere } from '../utils/dateRange.js'
 import { syncRoomOccupancy, closeGuestBookings, CHECKED_OUT } from '../utils/roomStatus.js'
 
 // Generate a unique document ID: DOC-XXXX
@@ -17,7 +18,8 @@ export const getGuests = async (req, res) => {
   try {
     const { status, stayType, search } = req.query
 
-    const where = { deletedAt: null }
+    // ?from=&to= — stays that touch those days (no check-out yet = still staying).
+    const where = { deletedAt: null, AND: [spanWhere(req.query, 'checkInDate', 'checkOutDate')] }
 
     if (status) where.status = status
     if (stayType) where.stayType = stayType
@@ -63,7 +65,12 @@ export const getGuests = async (req, res) => {
 // the current search/filter/page so the totals always reflect every guest.
 export const getGuestStats = async (req, res) => {
   try {
-    const grouped = await prisma.guest.groupBy({ by: ['status'], where: { deletedAt: null }, _count: { _all: true } })
+    const grouped = await prisma.guest.groupBy({
+      by: ['status'],
+      // Cards follow the same ?from=&to= stay filter as the list.
+      where: { deletedAt: null, AND: [spanWhere(req.query, 'checkInDate', 'checkOutDate')] },
+      _count: { _all: true },
+    })
     const byStatus = Object.fromEntries(grouped.map((g) => [g.status, g._count._all]))
     const total = grouped.reduce((s, g) => s + g._count._all, 0)
 

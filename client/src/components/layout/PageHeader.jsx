@@ -5,6 +5,7 @@ import { useAppSelector } from '../../store/hooks'
 import { getEntry } from '../../utils/headerRegistry'
 import { PANEL_META, navLabel } from '../../utils/navigation'
 import ActionMenu from '../ui-tw/ActionMenu'
+import DateRangeFilter from '../ui-tw/DateRangeFilter'
 
 /**
  * The page header bar at the top of every page. Pages fill it with
@@ -146,7 +147,8 @@ function SearchBox({ owner, search, inputRef, showKey, className = '' }) {
 
 export default function PageHeader() {
   const activePanel = useAppSelector((s) => s.ui.activePanel)
-  const { owner, title, subtitle, search, actions } = useAppSelector((s) => s.pageHeader)
+  const { owner, title, subtitle, search, dateRange, actions } = useAppSelector((s) => s.pageHeader)
+  const onDateRange = (v) => getEntry(owner, '__dateRange').onChange?.(v)
   const { t } = useTranslation('shell')
   const meta = PANEL_META[activePanel]
   const heading = title || (meta ? navLabel(t, activePanel) : '')
@@ -204,7 +206,7 @@ export default function PageHeader() {
     }]
   })
 
-  if (!heading && !actions.length && !search) return null
+  if (!heading && !actions.length && !search && !dateRange) return null
 
   return (
     <div ref={barRef} className={`page-header no-print ${stuck ? 'is-stuck' : ''}`}>
@@ -229,6 +231,7 @@ export default function PageHeader() {
         </div>
 
         {/* md and up: search, icon toolbar, labelled buttons, primary */}
+        {dateRange && <DateRangeFilter value={dateRange.value} onChange={onDateRange} className="hidden md:block" />}
         {search && <SearchBox owner={owner} search={search} inputRef={searchRef} showKey className="hidden md:flex w-40 lg:w-56 xl:w-72 shrink" />}
         <div className="hidden md:flex items-center gap-2 shrink-0">
           <IconToolbar owner={owner} items={iconOnly} />
@@ -250,7 +253,13 @@ export default function PageHeader() {
         </div>
       </div>
 
-      {search && <SearchBox owner={owner} search={search} className="md:hidden mt-3" />}
+      {/* Phones: the date filter and search share a second row. */}
+      {(search || dateRange) && (
+        <div className="md:hidden mt-3 flex items-center gap-2">
+          {dateRange && <DateRangeFilter value={dateRange.value} onChange={onDateRange} align="left" />}
+          {search && <SearchBox owner={owner} search={search} className="flex-1 min-w-0" />}
+        </div>
+      )}
     </div>
   )
 }

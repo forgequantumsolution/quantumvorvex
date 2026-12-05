@@ -142,5 +142,6 @@
     "planRetired": "“{{name}}” retired — customers on it keep their plan", "planDeleted": "“{{name}}” deleted",
     "planRestored": "“{{name}}” is on offer again",
     "failed": "Something went wrong. Please try again."
-  }
+  },
+  "dateRange": { "revenue": "Collected in selected dates", "newHint": "{{count}} new in selected dates" }
 }

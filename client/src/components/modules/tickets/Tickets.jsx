@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import {
-  LuPlus, LuRefreshCw, LuDownload, LuList, LuSquareKanban, LuUserCheck, LuInbox, LuAlarmClock, LuClipboardCheck,
+  LuPlus, LuRefreshCw, LuList, LuSquareKanban, LuUserCheck, LuInbox, LuAlarmClock, LuClipboardCheck,
   LuEye, LuPlay, LuCircleCheck, LuCircleCheckBig, LuHand, LuFlag, LuUsers, LuCheck, LuListChecks, LuMessageSquare,
 } from 'react-icons/lu'
 import { PageWrapper, StatCard, TableCard, DataTable, Button, EmptyState } from '../../ui-tw'
@@ -11,8 +11,10 @@ import TicketDetail from './TicketDetail'
 import { useToast } from '../../../hooks/useToast'
 import { useCan } from '../../../hooks/useCan'
 import { usePrimaryAction } from '../../../store/hooks'
+import useDateRange from '../../../hooks/useDateRange'
 import { ticketsApi } from '../../../api/client'
-import { downloadCsv } from '../expenses/expenseUtils'
+import useExport from '../../../hooks/useExport'
+import { fetchAllPages } from '../../../utils/exportTable'
 import { PRIORITIES, BOARD_COLUMNS, STATUS_DOT, isOverdue, timeAgo } from './ticketUtils'
 import { Avatar, StatusPill, PriorityPill, Due } from './TicketBits'
 
@@ -157,6 +159,8 @@ export default function Tickets() {
   const canManage = useCan('tickets', 'MANAGE')
 
   const [view, setView] = useState(() => { try { return localStorage.getItem(VIEW_KEY) || 'list' } catch { return 'list' } })
+  const dates = useDateRange('tickets')
+  const dateParams = dates.params
   const [tab, setTab] = useState('mine')
   const [priority, setPriority] = useState('')
   const [assignee, setAssignee] = useState('')
@@ -168,7 +172,6 @@ export default function Tickets() {
   const [error, setError] = useState('')
   const [busyId, setBusyId] = useState(null)
   const [people, setPeople] = useState({ assignees: [], me: null })
-  const [exporting, setExporting] = useState(false)
   const [editing, setEditing] = useState(null) // {} new · ticket edit
   const [viewingId, setViewingId] = useState(null)
   const [detailKey, setDetailKey] = useState(0)
@@ -194,7 +197,7 @@ export default function Tickets() {
       : { tab, page, limit: PAGE_SIZE }
     try {
       const { data } = await ticketsApi.list({
-        ...params, search: search || undefined, priority: priority || undefined, assignee: assignee || undefined,
+        ...params, search: search || undefined, priority: priority || undefined, assignee: assignee || undefined, ...dateParams,
       })
       if (id !== reqId.current) return
       setList(data); setError('')
@@ -210,7 +213,9 @@ export default function Tickets() {
     } finally {
       if (id === reqId.current && !quiet) setLoading(false)
     }
-  }, [view, tab, page, search, priority, assignee, t])
+  }, [view, tab, page, search, priority, assignee, t, dates.paramsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { setPage(1) }, [dates.paramsKey])
 
   useEffect(() => { load() }, [load])
 
@@ -256,29 +261,41 @@ export default function Tickets() {
     else { setViewingId(data.ticket.id); setDetailKey((k) => k + 1) }
   }
 
-  const exportCsv = async () => {
-    setExporting(true)
-    try {
-      const rows = []
-      for (let p = 1; p <= 25; p++) {
-        const { data } = await ticketsApi.list({ tab, search: search || undefined, priority: priority || undefined, assignee: assignee || undefined, page: p, limit: 200 })
-        rows.push(...data.tickets)
-        if (rows.length >= data.total || !data.tickets.length) break
-      }
-      const dt = (d) => (d ? new Date(d).toLocaleString() : '')
-      downloadCsv(`tickets-${tab}-${new Date().toISOString().slice(0, 10)}.csv`,
-        ['Ticket no', 'Title', 'Category', 'Priority', 'Status', 'Assigned to', 'Raised by', 'Room', 'Due', 'Overdue', 'Checklist', 'Comments', 'Created', 'Resolved', 'Closed', 'Reopened'],
-        rows.map((x) => [
-          x.ticketNo, x.title, t(`categories.${x.category}`), t(`priority.${x.priority}`), t(`status.${x.status}`),
-          x.assigneeName || '', x.createdByName || '', x.roomNumber, dt(x.dueAt), isOverdue(x) ? 'Yes' : '',
-          x.checklistTotal ? `${x.checklistDone}/${x.checklistTotal}` : '', x.comments, dt(x.createdAt), dt(x.resolvedAt), dt(x.closedAt), x.reopenCount,
-        ]))
-    } catch {
-      toast(t('toast.failed'), 'error')
-    } finally {
-      setExporting(false)
-    }
-  }
+  // Export (Excel / CSV): every ticket matching the list tab, search, priority, assignee and dates.
+  const exp = useExport(async () => ({
+    filename: 'tickets', sheet: 'Tickets', title: t('title'), dates,
+    rows: await fetchAllPages(async (p, size) => {
+      const { data } = await ticketsApi.list({
+        tab, search: search || undefined, priority: priority || undefined, assignee: assignee || undefined, ...dateParams, page: p, limit: size,
+      })
+      return { rows: data.tickets || [], total: data.total }
+    }),
+    info: [
+      ['Tab', t(`tabs.${tab}`, { defaultValue: tab })], ['Search', search],
+      ['Priority', priority ? t(`priority.${priority}`) : ''],
+      ['Assignee', assignee === 'none' ? t('filters.unassigned') : people.assignees.find((a) => a.id === assignee)?.name],
+    ],
+    columns: [
+      { header: 'Ticket no', value: (x) => x.ticketNo },
+      { header: 'Title', value: (x) => x.title, width: 30 },
+      { header: 'Description', value: (x) => x.description, width: 36 },
+      { header: 'Category', value: (x) => t(`categories.${x.category}`, { defaultValue: x.category || '' }) },
+      { header: 'Priority', value: (x) => t(`priority.${x.priority}`, { defaultValue: x.priority || '' }) },
+      { header: 'Status', value: (x) => t(`status.${x.status}`, { defaultValue: x.status || '' }) },
+      { header: 'Assigned to', value: (x) => x.assigneeName, width: 20 },
+      { header: 'Raised by', value: (x) => x.createdByName, width: 20 },
+      { header: 'Room', value: (x) => x.roomNumber },
+      { header: 'Due', value: (x) => x.dueAt, type: 'datetime' },
+      { header: 'Overdue', value: (x) => (isOverdue(x) ? 'Yes' : '') },
+      { header: 'Checklist done', value: (x) => x.checklistDone, type: 'number' },
+      { header: 'Checklist total', value: (x) => x.checklistTotal, type: 'number' },
+      { header: 'Comments', value: (x) => x.comments, type: 'number' },
+      { header: 'Reopened (times)', value: (x) => x.reopenCount, type: 'number' },
+      { header: 'Created at', value: (x) => x.createdAt, type: 'datetime' },
+      { header: 'Resolved at', value: (x) => x.resolvedAt, type: 'datetime' },
+      { header: 'Closed at', value: (x) => x.closedAt, type: 'datetime' },
+    ],
+  }), { disabled: loading || view !== 'list' })
 
   const c = list.counts
   const kpis = [
@@ -324,6 +341,7 @@ export default function Tickets() {
   return (
     <PageWrapper
       title={t('title')}
+      dateRange={dates.filter}
       subtitle={t('subtitle')}
       search={{ value: query, onChange: setQuery, placeholder: t('searchPlaceholder') }}
       headerActions={[
@@ -340,7 +358,7 @@ export default function Tickets() {
             ...people.assignees.map((a) => ({ id: a.id, label: a.id === people.me ? t('form.you', { name: a.name }) : a.name, icon: assignee === a.id ? <LuCheck /> : undefined, onClick: () => { setAssignee(a.id); setPage(1) } })),
           ],
         },
-        view === 'list' && { id: 'export', label: t('exportCsv'), icon: <LuDownload />, disabled: exporting || loading, onClick: exportCsv },
+        view === 'list' && exp.action,
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: () => load() },
         { id: 'view-list', label: t('views.list'), icon: <LuList />, variant: 'icon', active: view === 'list', onClick: () => switchView('list') },
         { id: 'view-board', label: t('views.board'), icon: <LuSquareKanban />, variant: 'icon', active: view === 'board', onClick: () => switchView('board') },

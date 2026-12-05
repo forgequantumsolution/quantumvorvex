@@ -179,5 +179,7 @@
     "fullName": "Enter the full name",
     "required": "This field is required",
     "invalidEmail": "Enter a valid email address"
-  }
+  },
+  "dateRange": {"title": "Filter by date", "all": "All dates", "today": "Today", "yesterday": "Yesterday", "last7": "Last 7 days", "last30": "Last 30 days", "thisMonth": "This month", "lastMonth": "Last month", "thisYear": "This year", "custom": "Custom range", "from": "From", "to": "To", "apply": "Apply", "clear": "Clear", "since": "From {{date}}", "until": "Until {{date}}"},
+  "exportMenu": {"label": "Export", "working": "Exporting…", "excel": "Excel (.xlsx)", "csv": "CSV (.csv)", "done_one": "Exported {{count}} row", "done_other": "Exported {{count}} rows", "empty": "Nothing to export with these filters", "failed": "Export failed. Please try again."}
 }

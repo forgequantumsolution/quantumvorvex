@@ -18,6 +18,7 @@
 import prisma from '../utils/prisma.js'
 import logger from '../utils/logger.js'
 import { isPropertyAdmin } from '../utils/roles.js'
+import { dateWhere, hasDateRange, inDateRange } from '../utils/dateRange.js'
 import { idScanStore, scanOut } from '../utils/idScans.js'
 
 const DAY = 86400000
@@ -92,7 +93,11 @@ const MEMBERSHIP_SELECT = {
 }
 const loadMembers = () => prisma.gymMember.findMany({
   where: { deletedAt: null },
-  include: { memberships: { select: MEMBERSHIP_SELECT } },
+  include: {
+    memberships: { select: MEMBERSHIP_SELECT },
+    // Room of a member who is a hotel / PG guest (list column, export).
+    guest: { select: { status: true, bedNo: true, room: { select: { number: true } } } },
+  },
   orderBy: { joinedAt: 'desc' },
 })
 
@@ -185,7 +190,9 @@ export const getMembers = handle('getMembers', async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page, 10) || 1)
   const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize, 10) || 25))
 
+  // Header from / to: by the date the member was added; tab counts follow it too.
   const all = (await loadMembers()).map((m) => memberOut(m, today))
+    .filter((m) => inDateRange(m.joinedAt, req.query))
   const counts = Object.fromEntries(Object.entries(TABS).map(([k, f]) => [k, all.filter(f).length]))
   let rows = all.filter(TABS[tab])
   if (q) {
@@ -477,6 +484,11 @@ export const getDashboard = handle('getDashboard', async (req, res) => {
     }),
     prisma.gymPlan.count({ where: { active: true } }),
   ])
+  // Header from / to: money and new members inside the chosen dates.
+  const rangeActive = hasDateRange(req.query)
+  const rangePay = rangeActive
+    ? await prisma.gymPayment.aggregate({ _sum: { amount: true }, where: { AND: [dateWhere(req.query, 'paidAt'), { member: { deletedAt: null } }] } })
+    : null
   const members = rawMembers.map((m) => ({ raw: m, ...memberOut(m, today) }))
   const isLive = (m) => ['active', 'expiring'].includes(m.status)
   const liveMembers = members.filter(isLive)
@@ -536,6 +548,9 @@ export const getDashboard = handle('getDashboard', async (req, res) => {
       revenueThisMonth: revenueThis,
       revenueLastMonth: revenueLast,
       revenueTrend: revenueLastToDate ? Math.round(((revenueThis - revenueLastToDate) / revenueLastToDate) * 1000) / 10 : null,
+      rangeActive,
+      revenueInRange: rangeActive ? round2(rangePay._sum.amount || 0) : null,
+      newInRange: rangeActive ? members.filter((m) => inDateRange(m.joinedAt, req.query)).length : null,
       duesAmount: round2(dues.reduce((n, m) => n + m.due, 0)),
       duesMembers: dues.length,
       renewalRate: ended ? Math.round((renewed / ended) * 1000) / 10 : null,

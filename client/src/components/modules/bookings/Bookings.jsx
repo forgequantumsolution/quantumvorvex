@@ -21,6 +21,9 @@ import { splitNames, stayLabel } from '../../../utils/booking'
 import { useBreakpoint, useMinWidth } from '../../../hooks/useMediaQuery'
 import { bedLabel } from '../../../utils/beds'
 import { normalizeBooking as normalize } from '../../../utils/normalizeBooking'
+import useDateRange from '../../../hooks/useDateRange'
+import useExport from '../../../hooks/useExport'
+import { fetchAllPages } from '../../../utils/exportTable'
 
 // Labels come from bookings:tabs.<id> at render time.
 const TAB_IDS = ['all', 'Upcoming', 'Confirmed', 'CheckedIn', 'CheckedOut', 'Cancelled', 'Dues']
@@ -154,6 +157,60 @@ export default function Bookings() {
 
   // The list is now server-driven: search (q), tab (status) and pagination all
   // run on the backend, so we only ever hold one page in memory.
+  // From / to filter in the header: stays that touch those days. The list, the
+  // KPIs and the tab counts all follow it.
+  const dates = useDateRange('bookings')
+  const dateParams = dates.params
+  useEffect(() => { setPage(1) }, [dates.paramsKey])
+
+  // Export (Excel / CSV): every booking matching the tab, search and dates.
+  const exp = useExport(async () => ({
+    filename: 'bookings', sheet: 'Bookings', title: t('page.title'), dates,
+    rows: await fetchAllPages(async (p, size) => {
+      const { data } = await bookingsApi.getAll({ q: debouncedQuery || undefined, status: tab, page: p, pageSize: size, ...dateParams })
+      return { rows: (data.bookings || []).map(normalize), total: data.total }
+    }),
+    info: [['Tab', t(`tabs.${tab}`)], ['Search', debouncedQuery]],
+    columns: [
+      { header: 'Booking no', value: (b) => b.bookingNo },
+      { header: 'Invoice no', value: (b) => b.invoiceNo },
+      { header: 'Guest', value: (b) => b.guestName, width: 24 },
+      { header: 'Phone', value: (b) => b.guestPhone },
+      { header: 'Email', value: (b) => b.guestEmail, width: 22 },
+      { header: 'Room', value: (b) => b.roomNumber },
+      { header: 'Bed', value: (b) => b.bed },
+      { header: 'Room type', value: (b) => b.roomType },
+      { header: 'Stay type', value: (b) => b.stayType },
+      { header: 'Check-in', value: (b) => b.fromDate, type: 'date' },
+      { header: 'Check-out', value: (b) => b.toDate, type: 'date' },
+      { header: 'Nights', value: (b) => b.nights, type: 'number' },
+      { header: 'Months', value: (b) => b.months, type: 'number' },
+      { header: 'Adults', value: (b) => b.adults, type: 'number' },
+      { header: 'Children', value: (b) => b.children, type: 'number' },
+      { header: 'Rate', value: (b) => b.roomRate, type: 'money' },
+      { header: 'Discount', value: (b) => b.discount, type: 'money' },
+      { header: 'Tax %', value: (b) => b.taxRate, type: 'number' },
+      { header: 'Tax', value: (b) => b.taxAmount, type: 'money' },
+      { header: 'Extra charges', value: (b) => b.extraCharges, type: 'money' },
+      { header: 'Total', value: (b) => b.amount, type: 'money' },
+      { header: 'Paid', value: (b) => b.advance, type: 'money' },
+      { header: 'Balance', value: (b) => b.balance, type: 'money' },
+      { header: 'Payment status', value: (b) => b.paymentStatus },
+      { header: 'Security deposit', value: (b) => b.securityDeposit, type: 'money' },
+      { header: 'Status', value: (b) => b.status },
+      { header: 'Source', value: (b) => b.source },
+      { header: 'Checked in at', value: (b) => b.checkedInAt, type: 'datetime' },
+      { header: 'Checked out at', value: (b) => b.checkedOutAt, type: 'datetime' },
+      { header: 'Cancelled at', value: (b) => b.cancelledAt, type: 'datetime' },
+      { header: 'Cancel reason', value: (b) => b.cancelReason, width: 24 },
+      { header: 'Guardian', value: (b) => b.guardianName },
+      { header: 'Guardian phone', value: (b) => b.guardianPhone },
+      { header: 'Special requests', value: (b) => b.specialRequests, width: 28 },
+      { header: 'Notes', value: (b) => b.notes, width: 28 },
+      { header: 'Created at', value: (b) => b.createdAt, type: 'datetime' },
+    ],
+  }))
+
   const loadList = useCallback(async () => {
     setLoading(true)
     setError('')
@@ -163,6 +220,7 @@ export default function Bookings() {
         status: tab,
         page,
         pageSize: PAGE_SIZE,
+        ...dateParams,
       })
       setBookings((data.bookings || []).map(normalize))
       setTotal(data.total ?? 0)
@@ -171,17 +229,19 @@ export default function Bookings() {
     } finally {
       setLoading(false)
     }
-  }, [debouncedQuery, tab, page, t])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQuery, tab, page, t, dates.paramsKey])
 
   const loadStats = useCallback(async () => {
     try {
-      const { data } = await bookingsApi.getStats()
+      const { data } = await bookingsApi.getStats(dateParams)
       if (data.stats) setStats(data.stats)
       setCounts({ ...EMPTY_COUNTS, ...(data.counts || {}) })
     } catch {
       /* stats are non-critical; the list error banner already covers outages */
     }
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dates.paramsKey])
 
   // Re-fetch the visible page whenever search / tab / page changes.
   useEffect(() => { loadList() }, [loadList])
@@ -348,6 +408,7 @@ export default function Bookings() {
 
   return (
     <PageWrapper
+      dateRange={showNew ? null : dates.filter}
       title={showNew ? t('page.newTitle') : t('page.title')}
       subtitle={showNew ? t('page.newSubtitle') : t('page.subtitle')}
       search={showNew ? null : { value: query, onChange: setQuery, placeholder: t('page.searchPlaceholder') }}
@@ -356,6 +417,7 @@ export default function Bookings() {
       ] : [
         ...(canTable ? VIEWS.map((v) => ({ id: v.id, label: t(v.labelKey), icon: v.icon, variant: 'icon', active: view === v.id, onClick: () => changeView(v.id) })) : []),
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: reload },
+        exp.action,
         { id: 'new', label: t('page.newBooking'), icon: <LuPlus />, variant: 'primary', onClick: () => setShowNew(true) },
       ]}
       stats={showNew && isPhone ? null : (

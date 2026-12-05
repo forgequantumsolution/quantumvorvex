@@ -14,6 +14,7 @@ import logger from '../utils/logger.js'
 import { runWithProperty, runUnscoped } from '../utils/propertyContext.js'
 import { getUserAccess, listPropertyAccess } from '../utils/permissionCache.js'
 import { LEVEL_RANK } from '../config/modules.js'
+import { dateWhere } from '../utils/dateRange.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const round2 = (n) => Math.round((n || 0) * 100) / 100
@@ -70,6 +71,24 @@ const parseRange = (query) => {
   const days = Math.round((to - from) / DAY_MS) + 1
   const toEnd = new Date(to.getFullYear(), to.getMonth(), to.getDate(), 23, 59, 59, 999)
   return { from, to: toEnd, days }
+}
+
+// parseRange for the summary / portfolio, which need both ends: an open end
+// ("All dates") starts at the earliest entry (this month if none) and stops at
+// the end of this month.
+const resolveRange = async (query, unscoped = false) => {
+  if (query.from && query.to) return parseRange(query)
+  const q = { ...query }
+  if (!q.from) {
+    const run = () => prisma.expense.findFirst({ where: { deletedAt: null }, orderBy: { date: 'asc' }, select: { date: true } })
+    const first = await (unscoped ? runUnscoped(run) : run())
+    if (first) q.from = dayKey(first.date)
+  }
+  if (!q.to) {
+    const now = new Date()
+    q.to = dayKey(new Date(now.getFullYear(), now.getMonth() + 1, 0))
+  }
+  return parseRange(q)
 }
 
 const notFound = (res) => res.status(404).json({ message: 'Expense not found.', code: 'ERR_EXPENSE_NOT_FOUND' })
@@ -136,10 +155,9 @@ export const getExpenses = async (req, res) => {
     const { type, status, paidFrom, categoryId, group, search } = req.query
     const page = Math.max(1, parseInt(req.query.page, 10) || 1)
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50))
-    const { from, to } = parseRange(req.query)
     const all = req.query.scope === 'all'
 
-    const where = { deletedAt: null, date: { gte: from, lte: to } }
+    const where = { deletedAt: null, AND: [dateWhere(req.query, 'date')] }
     if (type && type !== 'all') where.type = type
     if (status && status !== 'all') where.status = status
     if (paidFrom && paidFrom !== 'all') where.paidFrom = paidFrom
@@ -550,7 +568,7 @@ export const expenseSummary = async ({ from, to, days }) => {
 // GET /expenses/summary?from&to
 export const getSummary = async (req, res) => {
   try {
-    res.json(await expenseSummary(parseRange(req.query)))
+    res.json(await expenseSummary(await resolveRange(req.query)))
   } catch (e) { fail(res, 'getSummary', e) }
 }
 
@@ -579,7 +597,7 @@ const expenseProperties = async (userId) => {
 // owns or may view expenses at, side by side. Totals cover active properties.
 export const getPortfolio = async (req, res) => {
   try {
-    const range = parseRange(req.query)
+    const range = await resolveRange(req.query, true)
     const wanted = String(req.query?.properties || '').split(',').map((x) => x.trim()).filter(Boolean)
     const accessible = (await expenseProperties(req.user.userId))
       .filter((pa) => !wanted.length || wanted.includes(pa.property.id))

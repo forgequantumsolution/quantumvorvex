@@ -12,6 +12,8 @@ import { useToast } from '../../../hooks/useToast'
 import { documentsApi } from '../../../api/client'
 import { normDocType, prettyDocType, isImageUrl } from '../../../utils/docTypes'
 import { appLocale } from '../../../i18n'
+import useDateRange from '../../../hooks/useDateRange'
+import useExport from '../../../hooks/useExport'
 
 // Map an API guest (with documents[] + _count) to the row shape the UI renders.
 function normalizeDocGuest(g) {
@@ -375,9 +377,17 @@ export default function Documents() {
 
   useEffect(() => { load() }, [load])
 
+  // From / to filter in the header: by the row's newest upload / creation.
+  const dates = useDateRange('documents')
+  const datedDocs = useMemo(
+    () => docs.filter((d) => dates.inRange(d.lastActivityAt)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [docs, dates.paramsKey],
+  )
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return docs
+    return datedDocs
       .filter((d) => {
         if (q && !`${d.guestName} ${d.docId}`.toLowerCase().includes(q)) return false
         if (statusFilter !== 'all' && getVerificationStatus(d).key !== statusFilter) return false
@@ -386,7 +396,7 @@ export default function Documents() {
       // The API already sorts newest-first; re-sort so a row whose documents were
       // just added or deleted stays in the right place between refetches.
       .sort((a, b) => new Date(b.lastActivityAt || 0) - new Date(a.lastActivityAt || 0))
-  }, [docs, search, statusFilter])
+  }, [datedDocs, search, statusFilter])
 
   const filtersActive = !!search.trim() || statusFilter !== 'all'
 
@@ -397,14 +407,41 @@ export default function Documents() {
   const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
 
   // A narrowed filter can leave the current page out of range.
-  useEffect(() => { setPage(1) }, [search, statusFilter])
+  useEffect(() => { setPage(1) }, [search, statusFilter, dates.paramsKey])
 
   const clearFilters = () => { setSearch(''); setStatusFilter('all') }
 
+  // Export (Excel / CSV): the same filtered rows the table shows, before paging.
+  // ID numbers are masked to the last 4 digits.
+  const maskId = (v) => {
+    const s = String(v || '').replace(/[\s-]/g, '')
+    if (!s || s === '—') return ''
+    return `XXXX-XXXX-${s.slice(-4)}`
+  }
+  const exp = useExport(async () => ({
+    filename: 'documents', sheet: 'Documents', title: t('title'), dates,
+    rows: filtered,
+    info: [
+      ['Status', statusFilter === 'all' ? '' : t(`verification.${statusFilter}`)],
+      ['Search', search.trim()],
+    ],
+    columns: [
+      { header: 'Doc ID', value: (d) => d.docId },
+      { header: 'Guest', value: (d) => d.guestName, width: 24 },
+      { header: 'Room', value: (d) => (d.room === '—' ? '' : d.room) },
+      { header: 'Type', value: (d) => (d.isBooking ? 'Booking' : 'Guest') },
+      { header: 'ID type', value: (d) => (d.idType === '—' ? '' : d.idType) },
+      { header: 'ID number (masked)', value: (d) => maskId(d.idNumber), width: 20 },
+      { header: 'Files uploaded', value: (d) => d.uploaded, type: 'number' },
+      { header: 'Verification status', value: (d) => getVerificationStatus(d).key },
+      { header: 'Last activity', value: (d) => d.lastActivityAt, type: 'datetime' },
+    ],
+  }))
+
   // Stats, counted with the same rule the row badge uses — otherwise the header
   // can claim "12 verified" while every row on screen reads "Incomplete".
-  const totalGuests = docs.length
-  const countBy = (key) => docs.filter((d) => getVerificationStatus(d).key === key).length
+  const totalGuests = datedDocs.length
+  const countBy = (key) => datedDocs.filter((d) => getVerificationStatus(d).key === key).length
   const verifiedCount = countBy('verified')
   const pendingCount = countBy('pending')
   const incompleteCount = countBy('incomplete')
@@ -480,11 +517,13 @@ export default function Documents() {
 
   return (
     <PageWrapper
+      dateRange={dates.filter}
       title={t('title')}
       subtitle={t('subtitle')}
       search={{ value: search, onChange: setSearch, placeholder: t('searchPlaceholder') }}
       headerActions={[
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: load },
+        exp.action,
       ]}
       stats={
         <>

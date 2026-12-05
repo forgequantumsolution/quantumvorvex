@@ -78,8 +78,11 @@ export function usePrimaryAction(panel, handler) {
  *
  * `disabled`, `badge` (a count on the button) and `active` (highlighted, e.g. a
  * filter panel that is open) are also accepted. Ids must be unique per page.
+ *
+ * `dateRange: { value, onChange }` adds the from / to date filter beside the
+ * search (ui-tw/DateRangeFilter) — usually `useDateRange(…).filter`.
  */
-export function usePageHeader({ title = '', subtitle = '', search = null, actions = [] } = {}) {
+export function usePageHeader({ title = '', subtitle = '', search = null, actions = [], dateRange = null } = {}) {
   const dispatch = useDispatch()
   const [owner] = useState(nextOwner)
 
@@ -94,6 +97,7 @@ export function usePageHeader({ title = '', subtitle = '', search = null, action
       for (const m of a.menu || []) if (m) setEntry(owner, `${a.id}/${m.id}`, { onClick: m.onClick, icon: m.icon })
     }
     if (search) setEntry(owner, '__search', { onChange: search.onChange })
+    if (dateRange) setEntry(owner, '__dateRange', { onChange: dateRange.onChange })
   })
 
   const data = JSON.stringify({
@@ -101,6 +105,7 @@ export function usePageHeader({ title = '', subtitle = '', search = null, action
     title: title || '',
     subtitle: subtitle || '',
     search: search ? { placeholder: search.placeholder || 'Search…', value: search.value ?? '' } : null,
+    dateRange: dateRange ? { value: dateRange.value } : null,
     actions: list.map((a) => ({
       id: a.id,
       label: a.label,

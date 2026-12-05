@@ -4,6 +4,7 @@ import { recordInvoicePayment } from '../utils/payments.js'
 import { hotelLogo, inlineUploadAsset } from '../utils/invoiceTemplate.js'
 import { runUnscoped, runWithProperty } from '../utils/propertyContext.js'
 import { isUpiId } from '../utils/upi.js'
+import { dateWhere } from '../utils/dateRange.js'
 import { invoiceShareUrl, signInvoiceToken, verifyInvoiceToken } from '../utils/invoiceLink.js'
 
 // GET /billing?status=&search=&page=&pageSize=
@@ -11,7 +12,8 @@ import { invoiceShareUrl, signInvoiceToken, verifyInvoiceToken } from '../utils/
 export const getInvoices = async (req, res) => {
   try {
     const { status, search } = req.query
-    const where = { deletedAt: null }
+    // ?from=&to= — invoice date (createdAt).
+    const where = { deletedAt: null, AND: [dateWhere(req.query, 'createdAt')] }
 
     if (status) where.status = status
     if (search) {
@@ -56,11 +58,13 @@ export const getInvoices = async (req, res) => {
 // pending / overdue totals + GST), independent of the current search/filter/page.
 export const getInvoiceStats = async (req, res) => {
   try {
+    // Cards follow the same ?from=&to= invoice-date filter as the list.
+    const dated = { deletedAt: null, AND: [dateWhere(req.query, 'createdAt')] }
     const [grouped, paid, pending, overdue] = await Promise.all([
-      prisma.invoice.groupBy({ by: ['status'], where: { deletedAt: null }, _count: { _all: true } }),
-      prisma.invoice.aggregate({ where: { status: 'Paid', deletedAt: null }, _sum: { total: true, gstAmount: true } }),
-      prisma.invoice.aggregate({ where: { status: 'Pending', deletedAt: null }, _sum: { total: true } }),
-      prisma.invoice.aggregate({ where: { status: 'Overdue', deletedAt: null }, _sum: { total: true } }),
+      prisma.invoice.groupBy({ by: ['status'], where: dated, _count: { _all: true } }),
+      prisma.invoice.aggregate({ where: { ...dated, status: 'Paid' }, _sum: { total: true, gstAmount: true } }),
+      prisma.invoice.aggregate({ where: { ...dated, status: 'Pending' }, _sum: { total: true } }),
+      prisma.invoice.aggregate({ where: { ...dated, status: 'Overdue' }, _sum: { total: true } }),
     ])
 
     const byStatus = Object.fromEntries(grouped.map((g) => [g.status, g._count._all]))
