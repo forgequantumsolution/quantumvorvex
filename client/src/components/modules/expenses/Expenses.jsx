@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import {
-  LuPlus, LuRefreshCw, LuDownload, LuCalendarRange, LuCheck, LuArrowUpRight, LuArrowDownLeft, LuScale, LuReceipt, LuWallet,
+  LuPlus, LuRefreshCw, LuArrowUpRight, LuArrowDownLeft, LuScale, LuReceipt, LuWallet,
   LuBookOpen, LuLayoutDashboard, LuTags, LuBuilding2,
 } from 'react-icons/lu'
 import { PageWrapper, StatCard, Card, Button } from '../../ui-tw'
@@ -17,8 +17,11 @@ import { usePrimaryAction, useAppSelector, useAuthActions, useUiActions } from '
 import { selectProperties, selectActiveProperty } from '../../../store/slices/authSlice'
 import { canSeePortfolio, canDeleteExpenses } from '../../../utils/permissions'
 import { expensesApi } from '../../../api/client'
-import { formatCurrency, formatDate } from '../../../utils/format'
-import { PERIODS, periodRange, signedMoney, downloadCsv, today } from './expenseUtils'
+import useDateRange from '../../../hooks/useDateRange'
+import { formatCurrency } from '../../../utils/format'
+import useExport from '../../../hooks/useExport'
+import { fetchAllPages } from '../../../utils/exportTable'
+import { signedMoney, today } from './expenseUtils'
 
 const PAGE_SIZE = 25
 const TABS = ['dashboard', 'ledger', 'categories']
@@ -81,8 +84,8 @@ export default function Expenses() {
 
   const [tab, setTab] = useState('dashboard')
   const [catEditing, setCatEditing] = useState(null) // category form: null | {} (new) | { group } | category
-  const [period, setPeriod] = useState('thisMonth')
-  const range = useMemo(() => periodRange(period), [period])
+  const dates = useDateRange('expenses', { preset: 'thisMonth', from: '', to: '' })
+  const dateParams = dates.params
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
@@ -100,7 +103,6 @@ export default function Expenses() {
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [viewing, setViewing] = useState(null)       // ledger row whose details are open
   const [busyId, setBusyId] = useState(null)
-  const [exporting, setExporting] = useState(false)
 
   // Debounced search; a new query starts back on page 1.
   useEffect(() => {
@@ -109,9 +111,9 @@ export default function Expenses() {
   }, [query])
 
   const listParams = useCallback((extra = {}) => ({
-    from: range.from, to: range.to, ...FILTERS[filter], search: search || undefined,
+    ...dateParams, ...FILTERS[filter], search: search || undefined,
     ...(all && { scope: 'all' }), ...extra,
-  }), [range, filter, search, all])
+  }), [dates.paramsKey, filter, search, all]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadList = useCallback(async () => {
     setLoading(true)
@@ -130,10 +132,10 @@ export default function Expenses() {
     setSummaryLoading(true)
     try {
       if (all) {
-        const { data } = await expensesApi.portfolio({ from: range.from, to: range.to, properties: ids })
+        const { data } = await expensesApi.portfolio({ ...dateParams, properties: ids })
         setPortfolio(data)
       } else {
-        const { data } = await expensesApi.summary({ from: range.from, to: range.to })
+        const { data } = await expensesApi.summary(dateParams)
         setSummary(data)
       }
     } catch {
@@ -141,7 +143,7 @@ export default function Expenses() {
     } finally {
       setSummaryLoading(false)
     }
-  }, [range, all, ids])
+  }, [dates.paramsKey, all, ids]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadCategories = useCallback(async () => {
     try {
@@ -150,6 +152,7 @@ export default function Expenses() {
     } catch { /* the add form shows an empty category list */ }
   }, [])
 
+  useEffect(() => { setPage(1) }, [dates.paramsKey])
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { loadSummary() }, [loadSummary])
   useEffect(() => { loadCategories() }, [loadCategories])
@@ -165,7 +168,6 @@ export default function Expenses() {
   usePrimaryAction('expenses', openNew)
 
   const applyFilter = (next) => { setFilter(next); setPage(1); setTab('ledger') }
-  const changePeriod = (next) => { setPeriod(next); setPage(1) }
   // Narrow the page to one property (dashboard comparison, Categories note).
   const openProperty = (id) => { setExpenseScope('property'); if (id !== active?.id) setActiveProperty(id) }
   // In 'all' scope a row is acted on at its own property.
@@ -203,29 +205,32 @@ export default function Expenses() {
     }
   }
 
-  // Every row of the current filter (not just this page) as CSV.
-  const exportCsv = async () => {
-    setExporting(true)
-    try {
-      const { data } = await expensesApi.list(listParams({ page: 1, limit: 5000 }))
-      const rows = (data.expenses || []).map((e) => [
-        ...(all ? [e.property?.name || ''] : []),
-        e.date?.slice(0, 10), e.payee, e.category?.name || '', t(`groups.${e.category?.group}`, { defaultValue: e.category?.group || '' }),
-        e.description || '', t(`paidFrom.${e.paidFrom}`), e.paidByName || '', t(`modes.${e.paymentMode}`),
-        e.reference || '', t(`status.${e.status}`),
-        e.type === 'expense' ? e.amount : '', e.type === 'income' ? e.amount : '',
-      ])
-      downloadCsv(`expenses-${all ? 'all-properties-' : ''}${range.from}-to-${range.to}.csv`, [
-        ...(all ? [t('csv.property')] : []),
-        t('csv.date'), t('csv.payee'), t('csv.category'), t('csv.group'), t('csv.note'), t('csv.paidFrom'),
-        t('csv.paidBy'), t('csv.mode'), t('csv.reference'), t('csv.status'), t('csv.out'), t('csv.in'),
-      ], rows)
-    } catch {
-      toast(t('toast.exportFailed'), 'error')
-    } finally {
-      setExporting(false)
-    }
-  }
+  // Export (Excel / CSV): every ledger row matching the filter, search and dates.
+  const exp = useExport(async () => ({
+    filename: all ? 'expenses_all-properties' : 'expenses', sheet: 'Expenses', title: t('title'), dates,
+    rows: await fetchAllPages(async (p, size) => {
+      const { data } = await expensesApi.list(listParams({ page: p, limit: size }))
+      return { rows: data.expenses || [], total: data.total }
+    }),
+    info: [['Scope', all ? 'All properties' : active?.name], ['Filter', t(`filters.${filter}`, { defaultValue: filter })], ['Search', search]],
+    columns: [
+      all && { header: 'Property', value: (e) => e.property?.name, width: 20 },
+      { header: 'Date', value: (e) => e.date, type: 'date' },
+      { header: 'Type', value: (e) => (e.type === 'income' ? 'Income' : 'Expense') },
+      { header: 'Payee', value: (e) => e.payee, width: 22 },
+      { header: 'Category', value: (e) => e.category?.name, width: 20 },
+      { header: 'Group', value: (e) => t(`groups.${e.category?.group}`, { defaultValue: e.category?.group || '' }) },
+      { header: 'Note', value: (e) => e.description, width: 28 },
+      { header: 'Paid from', value: (e) => t(`paidFrom.${e.paidFrom}`, { defaultValue: e.paidFrom }) },
+      { header: 'Paid by', value: (e) => e.paidByName },
+      { header: 'Payment mode', value: (e) => t(`modes.${e.paymentMode}`, { defaultValue: e.paymentMode }) },
+      { header: 'Reference', value: (e) => e.reference },
+      { header: 'Status', value: (e) => t(`status.${e.status}`, { defaultValue: e.status }) },
+      { header: 'Money out', value: (e) => (e.type === 'expense' ? e.amount : null), type: 'money' },
+      { header: 'Money in', value: (e) => (e.type === 'income' ? e.amount : null), type: 'money' },
+      { header: 'Created at', value: (e) => e.createdAt, type: 'datetime' },
+    ],
+  }))
 
   const canManageRow = (e) => (all ? canWriteAt(e.property?.id) : canManage)
   const canDeleteRow = (e) => canDeleteAt(all ? e.property?.id : active?.id)
@@ -234,7 +239,6 @@ export default function Expenses() {
   const totals = shown?.totals
   const cash = shown?.cash
   const money = (v) => formatCurrency(v ?? 0)
-  const periodLabel = `${formatDate(`${range.from}T00:00`, { year: range.from.slice(0, 4) === range.to.slice(0, 4) ? undefined : 'numeric' })} – ${formatDate(`${range.to}T00:00`)}`
 
   const kpis = [
     { id: 'out', icon: <LuArrowUpRight />, tone: 'red', label: t('kpi.expenses'), value: money(totals?.expenses),
@@ -252,14 +256,10 @@ export default function Expenses() {
   return (
     <PageWrapper
       title={t('title')}
-      subtitle={`${t(`periods.${period}`)} · ${periodLabel}`}
+      dateRange={tab === 'categories' ? null : dates.filter}
       search={tab === 'ledger' ? { value: query, onChange: setQuery, placeholder: t('searchPlaceholder') } : null}
       headerActions={[
-        tab !== 'categories' && {
-          id: 'period', label: t(`periods.${period}`), icon: <LuCalendarRange />,
-          menu: PERIODS.map((p) => ({ id: p, label: t(`periods.${p}`), icon: period === p ? <LuCheck /> : undefined, onClick: () => changePeriod(p) })),
-        },
-        tab === 'ledger' && { id: 'export', label: t('exportCsv'), icon: <LuDownload />, disabled: exporting || loading, onClick: exportCsv },
+        tab === 'ledger' && exp.action,
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: () => { reload(); loadCategories() } },
         ...TABS.map((id) => ({ id: `tab-${id}`, label: t(`tabs.${id}`), icon: TAB_ICONS[id], variant: 'icon', active: tab === id, onClick: () => setTab(id) })),
         tab === 'categories'

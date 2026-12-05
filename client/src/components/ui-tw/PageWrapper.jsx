@@ -7,6 +7,7 @@ import StatStrip from './StatStrip.jsx'
  *   <PageWrapper
  *     title="Bookings" subtitle="…"
  *     search={{ value, onChange, placeholder }}         // optional header search box
+ *     dateRange={dates.filter}       // optional from / to filter (hooks/useDateRange)
  *     headerActions={[{ id, label, icon, variant, onClick }, …]}
  *     stats={<StatCard … />…}        // optional KPI strip (desktop only)
  *     toolbar={<FilterTabs … />}     // optional filter row under the header
@@ -28,13 +29,14 @@ export default function PageWrapper({
   title,
   subtitle,
   search,
+  dateRange,
   headerActions,
   stats,
   toolbar,
   className = '',
   children,
 }) {
-  usePageHeader({ title, subtitle, search, actions: headerActions })
+  usePageHeader({ title, subtitle, search, dateRange, actions: headerActions })
 
   return (
     <div className={`w-full min-w-0 font-sans ${className}`}>

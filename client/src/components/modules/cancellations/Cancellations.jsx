@@ -10,6 +10,8 @@ import { bookingsApi } from '../../../api/client'
 import { normalizeBooking } from '../../../utils/normalizeBooking'
 import { formatCurrency, formatDate } from '../../../utils/format'
 import { dateRangeLabel } from '../../../utils/booking'
+import useDateRange from '../../../hooks/useDateRange'
+import useExport from '../../../hooks/useExport'
 
 export default function Cancellations() {
   const { t } = useTranslation('cancellations')
@@ -22,6 +24,9 @@ export default function Cancellations() {
   const [showCancel, setShowCancel] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  // From / to filter in the header: the day a booking was cancelled. The list
+  // and the cancelled / rate / lost KPIs follow it.
+  const dates = useDateRange('cancellations')
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
@@ -37,7 +42,11 @@ export default function Cancellations() {
 
   useEffect(() => { load() }, [load])
 
-  const cancelled = useMemo(() => bookings.filter((b) => b.status === 'Cancelled'), [bookings])
+  const cancelled = useMemo(
+    () => bookings.filter((b) => b.status === 'Cancelled' && dates.inRange(b.cancelledAt || b.updatedAt)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookings, dates.paramsKey],
+  )
   const cancellable = useMemo(
     () => bookings.filter((b) => b.status === 'Confirmed' || b.status === 'Pending' || b.status === 'CheckedIn'),
     [bookings],
@@ -53,9 +62,12 @@ export default function Cancellations() {
 
   const stats = useMemo(() => {
     const lostRevenue = cancelled.reduce((s, b) => s + (Number(b.amount) || 0), 0)
-    const rate = bookings.length ? Math.round((cancelled.length / bookings.length) * 100) : 0
+    // Of the bookings made in the selected dates, the share later cancelled
+    // (numerator and denominator over the same bookings).
+    const made = bookings.filter((b) => dates.inRange(b.createdAt))
+    const rate = made.length ? Math.round((made.filter((b) => b.status === 'Cancelled').length / made.length) * 100) : 0
     return { cancelled: cancelled.length, cancellable: cancellable.length, lostRevenue, rate }
-  }, [cancelled, cancellable, bookings])
+  }, [cancelled, cancellable, bookings, dates])
 
   const filtered = useMemo(() => {
     let list = cancelled
@@ -70,6 +82,31 @@ export default function Cancellations() {
       (b.cancelReason || '').toLowerCase().includes(q))
   }, [cancelled, query, view])
   const narrowed = !!query.trim() || view !== 'all'
+
+  // Export (Excel / CSV): the cancelled bookings shown (view, search, dates).
+  const exp = useExport(async () => ({
+    filename: 'cancellations', sheet: 'Cancellations', title: t('title'), dates,
+    rows: filtered,
+    info: [['View', view === 'lost' ? 'Value lost' : 'All'], ['Search', query.trim()]],
+    columns: [
+      { header: 'Booking no', value: (b) => b.bookingNo },
+      { header: 'Guest', value: (b) => b.guestName, width: 24 },
+      { header: 'Phone', value: (b) => b.guestPhone },
+      { header: 'Room', value: (b) => b.roomNumber },
+      { header: 'Bed', value: (b) => b.bed },
+      { header: 'Room type', value: (b) => b.roomType },
+      { header: 'Stay type', value: (b) => b.stayType },
+      { header: 'Planned check-in', value: (b) => b.fromDate, type: 'date' },
+      { header: 'Planned check-out', value: (b) => b.toDate, type: 'date' },
+      { header: 'Cancelled at', value: (b) => b.cancelledAt, type: 'datetime' },
+      { header: 'Reason', value: (b) => b.cancelReason, width: 28 },
+      { header: 'Amount lost', value: (b) => b.amount, type: 'money' },
+      { header: 'Paid', value: (b) => b.advance, type: 'money' },
+      { header: 'Source', value: (b) => b.source },
+      { header: 'Notes', value: (b) => b.notes, width: 28 },
+      { header: 'Booked on', value: (b) => b.createdAt, type: 'datetime' },
+    ],
+  }))
 
   const handleCancel = async ({ id, reason }) => {
     const b = bookings.find((x) => x.id === id)
@@ -132,11 +169,13 @@ export default function Cancellations() {
 
   return (
     <PageWrapper
+      dateRange={dates.filter}
       title={t('title')}
       subtitle={t('subtitle')}
       search={{ value: query, onChange: setQuery, placeholder: t('searchPlaceholder') }}
       headerActions={[
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: load },
+        exp.action,
         { id: 'cancel', label: t('cancelBooking'), icon: <LuBan />, variant: 'primary', disabled: !cancellable.length, onClick: openCancel },
       ]}
       stats={

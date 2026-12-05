@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import DocumentGallery from '../../ui/DocumentGallery'
 import { useTranslation, Trans } from 'react-i18next'
 import { Formik, Form } from 'formik'
-import { LuTrash2, LuUserCheck, LuCircleAlert, LuLogOut, LuUsers, LuRefreshCw, LuDownload, LuUserPlus } from 'react-icons/lu'
+import { LuTrash2, LuUserCheck, LuCircleAlert, LuLogOut, LuUsers, LuRefreshCw, LuUserPlus } from 'react-icons/lu'
 import { PageWrapper, StatCard, TableCard, DataTable, EmptyState, WhatsAppOffer, useWhatsAppComposer, waMenuItem } from '../../ui-tw'
 import ActionMenu from '../../ui-tw/ActionMenu'
 import Modal from '../../ui/Modal'
@@ -14,6 +14,9 @@ import FormikField from '../../ui/FormikField'
 import { useToast } from '../../../hooks/useToast'
 import { useUiActions } from '../../../store/hooks'
 import { guestsApi } from '../../../api/client'
+import useDateRange from '../../../hooks/useDateRange'
+import useExport from '../../../hooks/useExport'
+import { fetchAllPages } from '../../../utils/exportTable'
 import { guestEditSchema } from '../../../validation/guestSchema'
 import { formatDate, formatCurrency, statusColor } from '../../../utils/format'
 
@@ -120,22 +123,6 @@ function getTagClass(tag) {
   if (tag === 'Corporate') return 'gtag gtag-corp'
   if (tag === 'Long-term') return 'gtag gtag-long'
   return 'gtag gtag-long'
-}
-
-function exportGuestCSV(guests) {
-  const headers = ['DOC ID', 'Name', 'Phone', 'Email', 'Room', 'Stay Type', 'Check-In', 'Check-Out/Due', 'Food Plan', 'Status', 'Tags', 'Stay Count']
-  const rows = guests.map(g => [
-    g.docId, g.name, g.phone, g.email || '', g.room,
-    g.stayType === 'monthly' ? 'Monthly' : 'Daily',
-    g.checkInDate, getDueDate(g) || '',
-    g.foodPlan, g.status, g.tags.join('; '), g.stayCount,
-  ])
-  const csv = [headers, ...rows].map(r => r.map(v => `"${v}"`).join(',')).join('\n')
-  const blob = new Blob([csv], { type: 'text/csv' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url; a.download = 'guests.csv'; a.click()
-  URL.revokeObjectURL(url)
 }
 
 function InfoRow({ label, value }) {
@@ -539,12 +526,20 @@ export default function Guests() {
   })
 
   // Query params shared by the list fetch and the "export all" action.
+  // From / to filter in the header: stays that touch those days. The list, the
+  // stat cards and the export all follow it.
+  const dates = useDateRange('guests')
+  const dateParams = dates.params
+  useEffect(() => { setPage(1) }, [dates.paramsKey])
+
   const listParams = useCallback((extra = {}) => ({
     search: debouncedSearch || undefined,
     status: statusFilter !== 'All' ? statusFilter : undefined,
     stayType: stayFilter !== 'All' ? stayFilter.toLowerCase() : undefined,
+    ...dateParams,
     ...extra,
-  }), [debouncedSearch, statusFilter, stayFilter])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [debouncedSearch, statusFilter, stayFilter, dates.paramsKey])
 
   // Debounce the search box; a new query resets to the first page.
   useEffect(() => {
@@ -569,10 +564,11 @@ export default function Guests() {
 
   const loadStats = useCallback(async () => {
     try {
-      const { data } = await guestsApi.getStats()
+      const { data } = await guestsApi.getStats(dateParams)
       setStats({ total: data.total || 0, active: data.active || 0, due: data.due || 0, checkedOut: data.checkedOut || 0 })
     } catch { /* non-critical; the list error banner covers outages */ }
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dates.paramsKey])
 
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { loadStats() }, [loadStats])
@@ -584,15 +580,37 @@ export default function Guests() {
   const handleStayChange   = (v) => { setStayFilter(v); setPage(1) }
   const handleStatusChange = (v) => { setStatusFilter(v); setPage(1) }
 
-  // Export every guest matching the current filters (not just the visible page).
-  const handleExportCSV = async () => {
-    try {
-      const { data } = await guestsApi.getAll(listParams())
-      exportGuestCSV((data.guests || []).map(normalizeGuest))
-    } catch {
-      addToast(t('toast.exportFailed'), 'error')
-    }
-  }
+  // Export (Excel / CSV): every guest matching the filters, search and dates.
+  const exp = useExport(async () => ({
+    filename: 'guests', sheet: 'Guests', title: t('title'), dates,
+    rows: await fetchAllPages(async (p, size) => {
+      const { data } = await guestsApi.getAll(listParams({ page: p, pageSize: size }))
+      return { rows: (data.guests || []).map(normalizeGuest), total: data.total }
+    }),
+    info: [['Search', debouncedSearch], ['Status', statusFilter !== 'All' ? statusFilter : ''], ['Stay type', stayFilter !== 'All' ? stayFilter : '']],
+    columns: [
+      { header: 'Guest ID', value: (g) => g.docId },
+      { header: 'Name', value: (g) => g.name, width: 24 },
+      { header: 'Phone', value: (g) => g.phone },
+      { header: 'Email', value: (g) => g.email, width: 22 },
+      { header: 'Room', value: (g) => g.room },
+      { header: 'Stay type', value: (g) => (g.stayType === 'monthly' ? 'Monthly' : 'Daily') },
+      { header: 'Check-in', value: (g) => g.checkInDate, type: 'date' },
+      { header: 'Check-out', value: (g) => g.checkOutDate, type: 'date' },
+      { header: 'Due date', value: (g) => getDueDate(g), type: 'date' },
+      { header: 'Months', value: (g) => g.months, type: 'number' },
+      { header: 'Food plan', value: (g) => g.foodPlan },
+      { header: 'Status', value: (g) => g.status },
+      { header: 'Tags', value: (g) => g.tags.join('; ') },
+      { header: 'Stay count', value: (g) => g.stayCount, type: 'number' },
+      { header: 'ID type', value: (g) => g.idType },
+      { header: 'ID number', value: (g) => g.idNumber },
+      { header: 'Nationality', value: (g) => g.nationality },
+      { header: 'Address', value: (g) => g.address, width: 28 },
+      { header: 'Deposit', value: (g) => g.advance, type: 'money' },
+      { header: 'Documents', value: (g) => g.documents, type: 'number' },
+    ],
+  }))
 
   const handleCheckoutConfirm = async ({ notes, paymentMethod, paymentReference, finalPayment, extra, proofFile, photoFile }) => {
     const guest = checkoutGuest
@@ -763,12 +781,13 @@ export default function Guests() {
 
   return (
     <PageWrapper
+      dateRange={dates.filter}
       title={t('title')}
       subtitle={t('subtitle')}
       search={{ value: search, onChange: setSearch, placeholder: t('searchPlaceholder') }}
       headerActions={[
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: reload },
-        { id: 'export', label: t('common:exportCsv'), icon: <LuDownload />, onClick: handleExportCSV },
+        exp.action,
         { id: 'checkin', label: t('actions.checkIn'), icon: <LuUserPlus />, variant: 'primary', onClick: () => navigateTo({ panel: 'bookings', params: { tab: 'Upcoming' } }) },
       ]}
       stats={

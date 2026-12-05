@@ -6,8 +6,10 @@ import TicketCard from './TicketCard'
 import NewTicketModal from './NewTicketModal'
 import ConfirmModal from '../../ui/ConfirmModal'
 import { useToast } from '../../../hooks/useToast'
+import useDateRange from '../../../hooks/useDateRange'
 import { usePrimaryAction } from '../../../store/hooks'
 import { maintenanceApi } from '../../../api/client'
+import useExport from '../../../hooks/useExport'
 
 // Tab ids are the ticket status values, plus 'urgent' (urgent and not yet
 // resolved, in any status); labels are translated at render.
@@ -20,7 +22,8 @@ const normalize = (t) => ({ ...t, roomNumber: t.room?.number || t.room || '' })
 export default function Maintenance() {
   const { t } = useTranslation('maintenance')
   const toast = useToast()
-  const [tickets, setTickets] = useState([])
+  const dates = useDateRange('maintenance')
+  const [allTickets, setTickets] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [tab, setTab] = useState('all')
@@ -47,6 +50,9 @@ export default function Maintenance() {
   // Lets other pages open the new-ticket dialog remotely
   usePrimaryAction('maintenance', () => setShowNew(true))
 
+  const { inRange } = dates
+  const tickets = useMemo(() => allTickets.filter((tk) => inRange(tk.createdAt)), [allTickets, dates.paramsKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const counts = useMemo(() => ({
     all: tickets.length,
     Open: tickets.filter((t) => t.status === 'Open').length,
@@ -69,6 +75,27 @@ export default function Maintenance() {
     }
     return list
   }, [tickets, tab, query])
+
+  // Export (Excel / CSV): the requests shown (date range, tab and search), already in the browser.
+  const exp = useExport(async () => ({
+    filename: 'maintenance', sheet: 'Maintenance', title: t('title'), dates, rows: filtered,
+    info: [['Tab', tabLabel(t, tab)], ['Search', query.trim()]],
+    columns: [
+      { header: 'Ticket no', value: (r) => r.ticketNo },
+      { header: 'Room', value: (r) => r.roomNumber },
+      { header: 'Floor', value: (r) => r.room?.floor },
+      { header: 'Title', value: (r) => r.title, width: 30 },
+      { header: 'Category', value: (r) => t(`category.${r.category}`, r.category || '') },
+      { header: 'Description', value: (r) => r.description, width: 36 },
+      { header: 'Priority', value: (r) => t(`priority.${r.priority}`, r.priority || '') },
+      { header: 'Status', value: (r) => t(`status.${r.status}`, r.status || '') },
+      { header: 'Reported by', value: (r) => r.reportedBy, width: 20 },
+      { header: 'Assigned to', value: (r) => r.assignedTo, width: 20 },
+      { header: 'Notes', value: (r) => (r.notes || []).map((n) => `${n.author}: ${n.content}`).join(' | '), width: 36 },
+      { header: 'Created at', value: (r) => r.createdAt, type: 'datetime' },
+      { header: 'Resolved at', value: (r) => r.resolvedAt, type: 'datetime' },
+    ],
+  }))
 
   const handleCreate = async (payload) => {
     try {
@@ -112,10 +139,12 @@ export default function Maintenance() {
   return (
     <PageWrapper
       title={t('title')}
+      dateRange={dates.filter}
       subtitle={t('subtitle')}
       search={{ value: query, onChange: setQuery, placeholder: t('searchPlaceholder') }}
       headerActions={[
         { id: 'refresh', label: t('common:refresh'), icon: <LuRefreshCw />, variant: 'icon', disabled: loading, onClick: load },
+        exp.action,
         { id: 'new', label: t('newTicket'), icon: <LuPlus />, variant: 'primary', onClick: () => setShowNew(true) },
       ]}
       stats={

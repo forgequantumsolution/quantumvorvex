@@ -206,7 +206,7 @@ export const foodApi = {
   createPlan:     (data)      => api.post('/food-plans', data),
   updatePlan:     (id, data)  => api.put(`/food-plans/${id}`, data),
   deletePlan:     (id)        => api.delete(`/food-plans/${id}`),   // retired instead when it was ever sold
-  dashboard:      ()          => api.get('/food/dashboard'),
+  dashboard:      (params)    => api.get('/food/dashboard', { params }),
   customers:      (params)    => api.get('/food/customers', { params }), // { tab, search, page, pageSize } → { customers, total, counts }
   customer:       (id)        => api.get(`/food/customers/${id}`),  // { customer (subscriptions + payments + recentMeals), canDelete }
   createCustomer: (data)      => api.post('/food/customers', data), // optional { subscription }
@@ -272,7 +272,7 @@ export const ticketsApi = {
 }
 
 export const gymApi = {
-  dashboard:    ()          => api.get('/gym/dashboard'),       // { kpis, trend, planMix, sources, genders, goals, payModes, expiring, topDues, recentPayments }
+  dashboard:    (params)    => api.get('/gym/dashboard', { params }),       // { kpis, trend, planMix, sources, genders, goals, payModes, expiring, topDues, recentPayments }
   members:      (params)    => api.get('/gym/members', { params }), // { tab, search, page, pageSize } → { members, total, counts }
   member:       (id)        => api.get(`/gym/members/${id}`),   // { member (with memberships + payments), canDelete }
   createMember: (data)      => api.post('/gym/members', data),  // optional { membership: { planId, startDate, discount, amountPaid, payMode } }

@@ -21,6 +21,7 @@ import prisma from '../utils/prisma.js'
 import logger from '../utils/logger.js'
 import { runUnscoped } from '../utils/propertyContext.js'
 import { isPropertyAdmin } from '../utils/roles.js'
+import { dateWhere } from '../utils/dateRange.js'
 
 const ACTIVE = ['open', 'in_progress', 'on_hold']
 const DONE = ['resolved', 'closed', 'cancelled']
@@ -149,7 +150,8 @@ export const getTickets = async (req, res) => {
     const tab = TABS[req.query.tab] ? req.query.tab : 'open'
     const page = Math.max(1, parseInt(req.query.page, 10) || 1)
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 25))
-    const base = visibleWhere(req)
+    const dated = dateWhere(req.query, 'createdAt')
+    const base = { AND: [visibleWhere(req), dated] }
     const and = [base, TABS[tab](req)]
     if (req.query.priority && PRIORITY_RANK[req.query.priority] != null) and.push({ priority: req.query.priority })
     if (req.query.category) and.push({ category: String(req.query.category) })

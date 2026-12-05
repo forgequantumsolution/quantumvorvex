@@ -11,6 +11,7 @@ import { signBookingToken, verifyBookingToken, clientOrigin } from '../utils/inv
 import { runUnscoped, runWithProperty } from '../utils/propertyContext.js'
 import { upiQrSvg } from '../utils/upi.js'
 import { recordBookingPayment } from '../utils/payments.js'
+import { spanWhere } from '../utils/dateRange.js'
 import { checkBookingMeal, subscribeFromBooking, linkBookingGuest, cancelBookingMeals, FoodError } from './foodController.js'
 import {
   isTenancy, OPEN_END, tenancyTotals, billDueRent, invoiceTenancy, payTenancyInvoices, rentStartDay,
@@ -221,7 +222,8 @@ const bookingInclude = {
 export const getBookings = async (req, res) => {
   try {
     const { status, source, q, roomId } = req.query
-    const where = { deletedAt: null }
+    // ?from=&to= — stays that touch those days (check-in ≤ to, check-out ≥ from).
+    const where = { deletedAt: null, AND: [spanWhere(req.query, 'fromDate', 'toDate')] }
     if (status === 'Upcoming') {
       Object.assign(where, upcomingWhere)
     } else if (status === 'Dues') {
@@ -267,14 +269,16 @@ export const getBookings = async (req, res) => {
 // never has to load every row just to show totals.
 export const getBookingStats = async (req, res) => {
   try {
+    // KPIs and tab counts follow the same ?from=&to= stay filter as the list.
+    const dated = { deletedAt: null, AND: [spanWhere(req.query, 'fromDate', 'toDate')] }
     const [grouped, active, upcoming, withDues] = await Promise.all([
-      prisma.booking.groupBy({ by: ['status'], where: { deletedAt: null }, _count: { _all: true } }),
+      prisma.booking.groupBy({ by: ['status'], where: dated, _count: { _all: true } }),
       prisma.booking.aggregate({
-        where: { status: { in: ACTIVE_STATUSES }, deletedAt: null },
+        where: { ...dated, status: { in: ACTIVE_STATUSES } },
         _sum: { amount: true, balance: true },
       }),
-      prisma.booking.count({ where: { ...upcomingWhere, deletedAt: null } }),
-      prisma.booking.count({ where: { ...duesWhere, deletedAt: null } }),
+      prisma.booking.count({ where: { ...upcomingWhere, ...dated } }),
+      prisma.booking.count({ where: { ...duesWhere, ...dated } }),
     ])
 
     const byStatus = Object.fromEntries(grouped.map((g) => [g.status, g._count._all]))

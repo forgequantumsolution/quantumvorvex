@@ -9,10 +9,11 @@ import { createSlice } from '@reduxjs/toolkit'
  *   owner     id of the page instance that set it, so a page leaving the
  *             screen only clears its own header
  *   search    { placeholder, value } or null
+ *   dateRange { value } (a useDateRange range) or null — the from / to filter
  *   actions   [{ id, label, variant: 'primary'|'secondary'|'icon', hasIcon,
  *                disabled, badge, active, menu: [{ id, label, hasIcon, danger, disabled }] }]
  */
-const initialState = { owner: null, title: '', subtitle: '', search: null, actions: [] }
+const initialState = { owner: null, title: '', subtitle: '', search: null, dateRange: null, actions: [] }
 
 const pageHeaderSlice = createSlice({
   name: 'pageHeader',

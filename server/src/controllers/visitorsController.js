@@ -22,6 +22,7 @@ import logger from '../utils/logger.js'
 import { runWithProperty, runUnscoped } from '../utils/propertyContext.js'
 import { VISITOR_PURPOSES } from '../middleware/validate.js'
 import { isPropertyAdmin } from '../utils/roles.js'
+import { dateWhere } from '../utils/dateRange.js'
 
 
 const newToken = () => crypto.randomBytes(16).toString('hex')
@@ -181,14 +182,12 @@ export const getVisitors = async (req, res) => {
       and.push({ OR: ['name', 'phone', 'company', 'hostName', 'roomNumber', 'passNo', 'vehicleNo']
         .map((f) => ({ [f]: { contains: search, mode: 'insensitive' } })) })
     }
-    const from = req.query.from && new Date(`${req.query.from}T00:00:00`)
-    const to = req.query.to && new Date(`${req.query.to}T23:59:59.999`)
-    if (from && !Number.isNaN(+from)) and.push({ createdAt: { gte: from } })
-    if (to && !Number.isNaN(+to)) and.push({ createdAt: { lte: to } })
+    const dated = dateWhere(req.query, 'createdAt')
+    and.push(dated)
     if (and.length) where.AND = and
 
     const today = startOfToday()
-    const live = { deletedAt: null }
+    const live = { deletedAt: null, AND: [dated] }
     const [visitors, total, inside, pending, expected, todayCount, outToday] = await Promise.all([
       prisma.visitor.findMany({
         where,

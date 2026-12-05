@@ -18,6 +18,7 @@
 import prisma from '../utils/prisma.js'
 import logger from '../utils/logger.js'
 import { isPropertyAdmin } from '../utils/roles.js'
+import { dateWhere, hasDateRange, inDateRange } from '../utils/dateRange.js'
 
 export const MEALS = ['breakfast', 'lunch', 'snacks', 'dinner']
 export const CYCLES = ['daily', 'weekly', 'monthly']
@@ -269,7 +270,9 @@ export const getCustomers = handle('getCustomers', async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page, 10) || 1)
   const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize, 10) || 25))
 
+  // Header from / to: by the date the customer was added; tab counts follow it too.
   const all = (await loadCustomers()).map((c) => customerOut(c, today))
+    .filter((c) => inDateRange(c.createdAt, req.query))
   const counts = Object.fromEntries(Object.entries(TABS).map(([k, f]) => [k, all.filter(f).length]))
   let rows = all.filter(TABS[tab])
   if (q) {
@@ -558,6 +561,11 @@ export const getDashboard = handle('getDashboard', async (req, res) => {
     prisma.foodMealLog.groupBy({ by: ['date', 'meal'], where: { date: { gte: servedSince } }, _count: { _all: true } }),
     mealSheet(today),
   ])
+  // Header from / to: money and new customers inside the chosen dates.
+  const rangeActive = hasDateRange(req.query)
+  const rangePay = rangeActive
+    ? await prisma.foodPayment.aggregate({ _sum: { amount: true }, where: { AND: [dateWhere(req.query, 'paidAt'), { customer: { deletedAt: null } }] } })
+    : null
   const customers = raw.map((c) => ({ raw: c, ...customerOut(c, today) }))
   const eating = customers.filter((c) => ['active', 'expiring'].includes(c.status))
 
@@ -603,6 +611,9 @@ export const getDashboard = handle('getDashboard', async (req, res) => {
       revenueThisMonth: revenueThis,
       revenueLastMonth: revenueLast,
       revenueTrend: revenueLastToDate ? Math.round(((revenueThis - revenueLastToDate) / revenueLastToDate) * 1000) / 10 : null,
+      rangeActive,
+      revenueInRange: rangeActive ? round2(rangePay._sum.amount || 0) : null,
+      newInRange: rangeActive ? customers.filter((c) => inDateRange(c.createdAt, req.query)).length : null,
       duesAmount: round2(dues.reduce((n, c) => n + c.due, 0)),
       duesCustomers: dues.length,
       activePlans: plans,
