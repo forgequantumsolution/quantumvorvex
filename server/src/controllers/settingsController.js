@@ -1,24 +1,21 @@
 import path from 'path'
-import fs from 'fs'
 import multer from 'multer'
 import prisma from '../utils/prisma.js'
 import { linkOrigin } from '../utils/invoiceLink.js'
+import { put, keyFromUrl, remove } from '../utils/storage.js'
 
-// Multer config for logo uploads
-const uploadDir = path.resolve('uploads')
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true })
+// Logo, stamp and QR uploads are held in memory, then written to storage by saveImage().
+const storage = multer.memoryStorage()
+
+// Save one settings image under uploads/ and return its URL ("/uploads/<name>").
+// Named by field ('logo' / 'stamp') so uploads are self-describing.
+async function saveImage(file) {
+  const ext = path.extname(file.originalname)
+  const prefix = /^[a-z]+$/i.test(file.fieldname) ? file.fieldname : 'file'
+  const name = `${prefix}-${Date.now()}${ext}`
+  await put(`uploads/${name}`, file.buffer, file.mimetype)
+  return `/uploads/${name}`
 }
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname)
-    // Prefix by field name ('logo' / 'stamp') so uploads are self-describing.
-    const prefix = /^[a-z]+$/i.test(file.fieldname) ? file.fieldname : 'file'
-    cb(null, `${prefix}-${Date.now()}${ext}`)
-  },
-})
 
 export const upload = multer({
   storage,
@@ -141,7 +138,7 @@ export const uploadLogo = async (req, res) => {
       return res.status(400).json({ message: 'No file uploaded.' })
     }
 
-    const logoUrl = `/uploads/${req.file.filename}`
+    const logoUrl = await saveImage(req.file)
 
     const existing = await prisma.hotel.findFirst()
     let hotel
@@ -165,7 +162,7 @@ export const uploadStamp = async (req, res) => {
       return res.status(400).json({ message: 'No file uploaded.' })
     }
 
-    const stampUrl = `/uploads/${req.file.filename}`
+    const stampUrl = await saveImage(req.file)
 
     const existing = await prisma.hotel.findFirst()
     let hotel
@@ -196,8 +193,8 @@ export const uploadQr = multer({
 
 // Remove a previous upload from disk (best effort; only our own /uploads files).
 const removeUpload = (url) => {
-  if (typeof url !== 'string' || !url.startsWith('/uploads/')) return
-  fs.promises.unlink(path.join(uploadDir, path.basename(url))).catch(() => {})
+  const key = keyFromUrl(url)
+  if (key) remove(key).catch(() => {})
 }
 
 // POST /settings/upi-qr — the payment QR guests scan (wins over the generated one).
@@ -205,7 +202,7 @@ export const uploadUpiQr = async (req, res) => {
   try {
     const file = req.files?.[0]
     if (!file) return res.status(400).json({ message: 'No file uploaded.' })
-    const upiQrUrl = `/uploads/${file.filename}`
+    const upiQrUrl = await saveImage(file)
     const existing = await prisma.hotel.findFirst()
     const hotel = existing
       ? await prisma.hotel.update({ where: { id: existing.id }, data: { upiQrUrl } })

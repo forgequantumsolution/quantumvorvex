@@ -86,3 +86,6 @@ client/scripts/shot.mjs
 client/scripts/shot-raw.mjs
 client/scripts/shots/
 client/scripts/.auth.json
+
+# ── Backups (database dumps and uploaded files: contain personal data) ──
+server/backups/

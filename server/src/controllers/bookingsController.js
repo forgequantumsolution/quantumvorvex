@@ -1,8 +1,8 @@
 import path from 'path'
 import crypto from 'crypto'
-import fs from 'fs'
 import multer from 'multer'
 import prisma from '../utils/prisma.js'
+import { saveDocument } from '../utils/storage.js'
 import { syncRoomOccupancy } from '../utils/roomStatus.js'
 import logger from '../utils/logger.js'
 import { renderInvoiceHtml, buildInvoiceData, hotelLogo, inlineUploadAsset, uploadedQr } from '../utils/invoiceTemplate.js'
@@ -38,20 +38,9 @@ const upcomingWhere = {
 }
 
 // ── ID-document uploads (Aadhaar front/back, PAN, etc.) ──────────────────────────
-const docsDir = path.resolve('uploads/documents')
-if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true })
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, docsDir),
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname)
-    const safe = path.basename(file.originalname, ext).replace(/\s+/g, '-')
-    cb(null, `${safe}-${Date.now()}${ext}`)
-  },
-})
-
+// Held in memory; uploadBookingDocuments writes them to storage (local disk or S3).
 export const uploadDocs = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB per file
   fileFilter: (req, file, cb) => {
     const allowed = ['.jpg', '.jpeg', '.png', '.pdf', '.webp']
@@ -689,13 +678,14 @@ export const uploadBookingDocuments = async (req, res) => {
     }
     if (!Array.isArray(labels)) labels = labels ? [labels] : []
 
+    const urls = await Promise.all(files.map(saveDocument))
     const created = await prisma.$transaction(
       files.map((file, i) =>
         prisma.bookingDocument.create({
           data: {
             bookingId: id,
             docType: (labels[i] || path.basename(file.originalname)).toString().slice(0, 80),
-            url: `/uploads/documents/${file.filename}`,
+            url: urls[i],
           },
         })
       )
@@ -1283,11 +1273,11 @@ export const getBookingInvoice = async (req, res) => {
     // Inline the logo/stamp as data URIs so they render regardless of how the
     // document is loaded (blob: preview, PDF renderer, direct tab).
     const due = buildInvoiceData(booking, hotel).totals.balance
-    const qrImage = due > 0 ? uploadedQr(hotel) : null
+    const qrImage = due > 0 ? await uploadedQr(hotel) : null
     const renderHotel = {
       ...hotel,
-      logoUrl: inlineUploadAsset(hotelLogo(hotel)),
-      stampUrl: inlineUploadAsset(hotel.stampUrl),
+      logoUrl: await inlineUploadAsset(hotelLogo(hotel)),
+      stampUrl: await inlineUploadAsset(hotel.stampUrl),
       // Pay-by-UPI QR for what's still owed: the uploaded QR image if there is
       // one, else one generated from the UPI ID with the amount filled in.
       upiQrImage: qrImage,

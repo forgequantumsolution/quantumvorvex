@@ -98,9 +98,9 @@ export const getPayPage = async (req, res) => {
       status: status(ref.due, ref.paid),
       hotel: {
         name: hotel?.name || '',
-        logoUrl: inlineUploadAsset(hotelLogo(hotel)) || null,
+        logoUrl: (await inlineUploadAsset(hotelLogo(hotel))) || null,
         upi: isUpiId(hotel?.upiId) ? { id: hotel.upiId.trim(), name: hotel.upiName || hotel.name } : null,
-        qrImage: uploadedQr(hotel),
+        qrImage: await uploadedQr(hotel),
       },
       // The full printable invoice (booking): relative API path; ?format=pdf for the PDF.
       invoiceUrl: t.kind === 'booking' ? `/api/v1/public/booking-invoice/${encodeURIComponent(req.params.token)}` : null,

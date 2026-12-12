@@ -14,10 +14,10 @@
  * Rows are soft-deleted (deletedAt), and only the owner or an admin may delete.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
 import path from 'node:path'
 import multer from 'multer'
 import prisma from '../utils/prisma.js'
+import { put, read, remove } from '../utils/storage.js'
 import logger from '../utils/logger.js'
 import { runWithProperty, runUnscoped } from '../utils/propertyContext.js'
 import { VISITOR_PURPOSES } from '../middleware/validate.js'
@@ -76,17 +76,13 @@ const aadhaarInvalid = (res, message) => res.status(400).json({
 // ── ID scans (Aadhaar front/back) ────────────────────────────────────────────
 // Kept outside the public /uploads folder: only signed-in staff can open them.
 
-const visitorDocsDir = path.resolve('private-uploads/visitors')
-fs.mkdirSync(visitorDocsDir, { recursive: true })
+const visitorPrefix = 'private-uploads/visitors'
 const DOC_EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'application/pdf': '.pdf' }
 const DOC_SIDES = ['front', 'back']
 
+// Held in memory until storeDocs() writes them to storage (local disk or S3).
 const visitorUpload = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => cb(null, visitorDocsDir),
-    // Random names: nothing about the visitor in the file name.
-    filename: (req, file, cb) => cb(null, `${newToken()}${DOC_EXT[file.mimetype]}`),
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024, files: 2 },
   fileFilter: (req, file, cb) => (DOC_EXT[file.mimetype]
     ? cb(null, true)
@@ -100,8 +96,9 @@ export const receiveVisitorDocs = (req, res, next) => visitorUpload(req, res, (e
   res.status(400).json({ message, code: 'ERR_UPLOAD' })
 })
 
-const removeFile = (name) => fs.promises.unlink(path.join(visitorDocsDir, path.basename(name))).catch(() => {})
-const discardUploads = (req) => Object.values(req.files || {}).flat().forEach((f) => removeFile(f.filename))
+const removeFile = (name) => remove(`${visitorPrefix}/${path.basename(name)}`)
+// Uploads are in memory until stored, so a rejected request has nothing to clean up.
+const discardUploads = () => {}
 const docOut = (d) => ({ id: d.id, side: d.side, mimeType: d.mimeType, createdAt: d.createdAt })
 
 // Save the uploaded sides, replacing (and deleting) any earlier scan of that side.
@@ -110,8 +107,11 @@ async function storeDocs(visitorId, req) {
   for (const side of DOC_SIDES) {
     const f = req.files?.[side]?.[0]
     if (!f) continue
+    // Random names: nothing about the visitor in the file name.
+    const fileName = `${newToken()}${DOC_EXT[f.mimetype]}`
+    await put(`${visitorPrefix}/${fileName}`, f.buffer, f.mimetype)
     const old = await prisma.visitorDocument.findFirst({ where: { visitorId, side } })
-    const data = { fileName: f.filename, mimeType: f.mimetype }
+    const data = { fileName, mimeType: f.mimetype }
     saved.push(old
       ? await prisma.visitorDocument.update({ where: { id: old.id }, data: { ...data, createdAt: new Date() } })
       : await prisma.visitorDocument.create({ data: { visitorId, side, ...data } }))
@@ -139,11 +139,11 @@ export const getVisitorDocumentFile = async (req, res) => {
       where: { id: req.params.docId, visitorId: req.params.id, visitor: { deletedAt: null } },
     })
     if (!d) return res.status(404).json({ message: 'Document not found.' })
+    const buf = await read(`${visitorPrefix}/${path.basename(d.fileName)}`)
+    if (!buf) return res.status(404).json({ message: 'Document file is missing.' })
     res.set('Cache-Control', 'private, no-store')
     res.type(d.mimeType)
-    res.sendFile(path.join(visitorDocsDir, path.basename(d.fileName)), (err) => {
-      if (err && !res.headersSent) res.status(404).json({ message: 'Document file is missing.' })
-    })
+    res.send(buf)
   } catch (e) { fail(res, 'getVisitorDocumentFile', e) }
 }
 

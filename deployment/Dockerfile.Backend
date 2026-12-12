@@ -70,8 +70,8 @@ COPY server/src     ./src
 COPY server/prisma  ./prisma
 COPY server/package.json ./package.json
 
-# uploads/ is a mount point; create it and hand /app/server to the app user
-RUN mkdir -p /app/server/uploads && chown -R appuser:appgroup /app/server
+# uploads/ and private-uploads/ are mount points; create them and hand /app/server to the app user
+RUN mkdir -p /app/server/uploads /app/server/private-uploads && chown -R appuser:appgroup /app/server
 
 USER appuser
 

@@ -1,5 +1,6 @@
 import path from 'path'
 import prisma from '../utils/prisma.js'
+import { saveDocument } from '../utils/storage.js'
 import { spanWhere } from '../utils/dateRange.js'
 import { syncRoomOccupancy, closeGuestBookings, CHECKED_OUT } from '../utils/roomStatus.js'
 
@@ -334,13 +335,14 @@ export const uploadGuestDocuments = async (req, res) => {
     }
     if (!Array.isArray(labels)) labels = labels ? [labels] : []
 
+    const urls = await Promise.all(files.map(saveDocument))
     const created = await prisma.$transaction(
       files.map((file, i) =>
         prisma.document.create({
           data: {
             guestId: id,
             docType: (labels[i] || path.basename(file.originalname)).toString().slice(0, 80),
-            url: `/uploads/documents/${file.filename}`,
+            url: urls[i],
           },
         })
       )
