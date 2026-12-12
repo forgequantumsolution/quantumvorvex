@@ -299,7 +299,7 @@ export const getLetterhead = async (req, res) => {
         phone: hotel?.phone || null,
         email: hotel?.email || null,
         gstin: hotel?.gstin || null,
-        logoUrl: inlineUploadAsset(hotelLogo(hotel)),
+        logoUrl: await inlineUploadAsset(hotelLogo(hotel)),
       },
     })
   } catch (err) {
@@ -393,7 +393,7 @@ export const getPublicInvoice = async (req, res) => {
         phone: hotel?.phone || null,
         email: hotel?.email || null,
         gstin: hotel?.gstin || null,
-        logoUrl: inlineUploadAsset(hotelLogo(hotel)),
+        logoUrl: await inlineUploadAsset(hotelLogo(hotel)),
         bank: hotel?.bankName
           ? { name: hotel.bankAccountName || hotel.name, bankName: hotel.bankName, accountNo: hotel.bankAccountNo, ifsc: hotel.bankIfsc }
           : null,

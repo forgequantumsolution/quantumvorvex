@@ -7,6 +7,7 @@ networks:
 volumes:
   pg_data:
   uploads_data:
+  private_uploads_data:
 
 services:
   # ---------------------------------------------------------------------------
@@ -61,8 +62,14 @@ services:
       EMAIL_USER: ${EMAIL_USER:-}
       EMAIL_APP_PASSWORD: ${EMAIL_APP_PASSWORD:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
+      STORAGE: ${STORAGE:-local}
+      S3_BUCKET: ${S3_BUCKET:-}
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
     volumes:
       - uploads_data:/app/server/uploads
+      - private_uploads_data:/app/server/private-uploads
     expose: ["5000"]
     depends_on:
       postgres:

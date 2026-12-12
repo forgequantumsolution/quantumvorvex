@@ -1,25 +1,12 @@
 import path from 'path'
-import fs from 'fs'
 import multer from 'multer'
 import prisma from '../utils/prisma.js'
+import { remove, keyFromUrl, saveDocument } from '../utils/storage.js'
 
-// Multer config for document uploads
-const docsDir = path.resolve('uploads/documents')
-if (!fs.existsSync(docsDir)) {
-  fs.mkdirSync(docsDir, { recursive: true })
-}
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, docsDir),
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname)
-    const safe = path.basename(file.originalname, ext).replace(/\s+/g, '-')
-    cb(null, `${safe}-${Date.now()}${ext}`)
-  },
-})
-
+// Multer config for document uploads. Files are held in memory and written to
+// storage (local disk or S3) by uploadDocument, only once every check has passed.
 export const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
   fileFilter: (req, file, cb) => {
     const allowed = ['.jpg', '.jpeg', '.png', '.pdf', '.webp']
@@ -172,8 +159,6 @@ export const uploadDocument = async (req, res) => {
 
     const guest = await prisma.guest.findUnique({ where: { id: guestId } })
     if (!guest) {
-      // Reject before persisting; the multer-saved temp file is cleaned up below.
-      unlinkDocFile(`/uploads/documents/${req.file.filename}`)
       return res.status(404).json({ message: 'Guest not found.' })
     }
 
@@ -185,7 +170,6 @@ export const uploadDocument = async (req, res) => {
       prisma.bookingDocument.count({ where: { booking: { guestId } } }),
     ])
     if (docCount + bookingDocCount >= MAX_DOCUMENTS) {
-      unlinkDocFile(`/uploads/documents/${req.file.filename}`)
       return res
         .status(409)
         .json({ message: `Document limit reached (${MAX_DOCUMENTS} per guest).` })
@@ -194,13 +178,12 @@ export const uploadDocument = async (req, res) => {
     // Block re-uploading a slot that's already filled (same docType).
     const duplicate = await prisma.document.findFirst({ where: { guestId, docType } })
     if (duplicate) {
-      unlinkDocFile(`/uploads/documents/${req.file.filename}`)
       return res
         .status(409)
         .json({ message: `A "${docType}" document already exists for this guest.` })
     }
 
-    const url = `/uploads/documents/${req.file.filename}`
+    const url = await saveDocument(req.file)
 
     const document = await prisma.document.create({
       data: {
@@ -248,14 +231,12 @@ export const verifyDocument = async (req, res) => {
 }
 
 // Best-effort removal of the file backing a document URL (/uploads/documents/x).
-const unlinkDocFile = (url) => {
-  if (!url) return
+// keyFromUrl only accepts keys under uploads/, so a URL outside it is never touched.
+const unlinkDocFile = async (url) => {
+  const key = keyFromUrl(url)
+  if (!key) return
   try {
-    const filePath = path.resolve(url.replace(/^[/\\]+/, ''))
-    // Only delete inside the uploads dir — never follow a URL outside it.
-    if (filePath.startsWith(path.resolve('uploads')) && fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath)
-    }
+    await remove(key)
   } catch (e) {
     console.warn('unlinkDocFile failed:', e.message)
   }
@@ -270,14 +251,14 @@ export const deleteDocument = async (req, res) => {
     const doc = await prisma.document.findUnique({ where: { id }, select: { id: true, url: true } })
     if (doc) {
       await prisma.document.delete({ where: { id } })
-      unlinkDocFile(doc.url)
+      await unlinkDocFile(doc.url)
       return res.status(200).json({ message: 'Document deleted.' })
     }
 
     const bookingDoc = await prisma.bookingDocument.findUnique({ where: { id }, select: { id: true, url: true } })
     if (bookingDoc) {
       await prisma.bookingDocument.delete({ where: { id } })
-      unlinkDocFile(bookingDoc.url)
+      await unlinkDocFile(bookingDoc.url)
       return res.status(200).json({ message: 'Document deleted.' })
     }
 

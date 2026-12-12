@@ -41,6 +41,7 @@ import gymRoutes from './routes/gym.js'
 
 import logger, { requestLogger } from './utils/logger.js'
 import prisma from './utils/prisma.js'
+import { isS3, keyFromUrl, s3Driver } from './utils/storage.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname  = path.dirname(__filename)
@@ -120,7 +121,22 @@ app.use(requestLogger)
 // ── Static uploads ────────────────────────────────────────────────────────────
 // Files are written to <server>/uploads (cwd-relative in multer config), so
 // serve from there — __dirname is <server>/src, one '..' up.
-app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')))
+if (isS3()) {
+  // S3 mode: each /uploads/<file> URL is redirected to a short-lived signed S3 link,
+  // so the client keeps using the same URLs. Links expire after S3_SIGNED_URL_TTL seconds.
+  app.use('/uploads', async (req, res) => {
+    const key = keyFromUrl(`/uploads${req.path}`)
+    if (!key) return res.status(404).end()
+    try {
+      res.set('Cache-Control', 'private, max-age=300')
+      return res.redirect(302, await s3Driver.signedUrl(key))
+    } catch {
+      return res.status(404).end()
+    }
+  })
+} else {
+  app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')))
+}
 
 // ── Health endpoints ──────────────────────────────────────────────────────────
 app.get('/health', (req, res) => {

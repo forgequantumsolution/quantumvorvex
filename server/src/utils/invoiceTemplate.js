@@ -7,8 +7,8 @@
  *
  * Used by bookingsController.getBookingInvoice once a stay is complete.
  */
-import fs from 'fs'
 import path from 'path'
+import { read, keyFromUrl } from './storage.js'
 
 // The property's logo. Settings has two uploads: Hotel Profile (Hotel.logoUrl)
 // and Branding (inside the Hotel.branding JSON). Hotel Profile wins if both exist.
@@ -30,14 +30,14 @@ const MIME_BY_EXT = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
 }
-export const inlineUploadAsset = (url) => {
-  if (typeof url !== 'string' || !url.startsWith('/uploads/')) return url
+export const inlineUploadAsset = async (url) => {
+  const key = keyFromUrl(url) // only keys under uploads/, never anything else
+  if (!key) return url
   try {
-    const file = path.basename(url) // guard against path traversal
-    const abs = path.join(path.resolve('uploads'), file)
-    if (!fs.existsSync(abs)) return url
-    const mime = MIME_BY_EXT[path.extname(file).toLowerCase()] || 'application/octet-stream'
-    return `data:${mime};base64,${fs.readFileSync(abs).toString('base64')}`
+    const buf = await read(key)
+    if (!buf) return url
+    const mime = MIME_BY_EXT[path.extname(key).toLowerCase()] || 'application/octet-stream'
+    return `data:${mime};base64,${buf.toString('base64')}`
   } catch {
     return url
   }
@@ -45,8 +45,8 @@ export const inlineUploadAsset = (url) => {
 
 // The property's uploaded payment QR as a data URI, or null (none set, or the
 // file is gone).
-export const uploadedQr = (hotel) => {
-  const v = inlineUploadAsset(hotel?.upiQrUrl)
+export const uploadedQr = async (hotel) => {
+  const v = await inlineUploadAsset(hotel?.upiQrUrl)
   return typeof v === 'string' && v.startsWith('data:image/') ? v : null
 }
 
