@@ -151,6 +151,16 @@ export const expensesApi = {
   update:         (id, data, propertyId) => api.put(`/expenses/${id}`, data, atProperty(propertyId)),
   pay:            (id, data, propertyId) => api.post(`/expenses/${id}/pay`, data || {}, atProperty(propertyId)), // { date?, paymentMode?, paidFrom? }
   remove:         (id, propertyId)       => api.delete(`/expenses/${id}`, atProperty(propertyId)),
+  // Bills / receipts: up to 5 JPG, PNG, WebP or PDF files of 8 MB each.
+  uploadDocuments: (id, files, propertyId) => {
+    const form = new FormData()
+    files.forEach((f) => form.append('files', f))
+    return api.post(`/expenses/${id}/documents`, form, {
+      headers: { 'Content-Type': 'multipart/form-data', ...atProperty(propertyId)?.headers },
+    })
+  },
+  documentFile:   (id, docId, propertyId) => api.get(`/expenses/${id}/documents/${docId}`, { ...atProperty(propertyId), responseType: 'blob' }),
+  removeDocument: (id, docId, propertyId) => api.delete(`/expenses/${id}/documents/${docId}`, atProperty(propertyId)),
   categories:     (propertyId)           => api.get('/expenses/categories', atProperty(propertyId)),
   createCategory: (data)     => api.post('/expenses/categories', data),     // { name, group, monthlyBudget? }
   updateCategory: (id, data) => api.put(`/expenses/categories/${id}`, data), // { name?, group?, monthlyBudget?, active? }

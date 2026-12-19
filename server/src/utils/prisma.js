@@ -42,6 +42,7 @@ const PARENT_SCOPED = {
   TicketActivity:     'ticket',
   VisitorDocument:    'visitor',
   GymMemberDocument:  'member',
+  ExpenseDocument:    'expense',
 }
 
 const WHERE_OPS = new Set([

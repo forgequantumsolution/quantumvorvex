@@ -15,6 +15,7 @@ import { runWithProperty, runUnscoped } from '../utils/propertyContext.js'
 import { getUserAccess, listPropertyAccess } from '../utils/permissionCache.js'
 import { LEVEL_RANK } from '../config/modules.js'
 import { dateWhere } from '../utils/dateRange.js'
+import { expenseDocOut } from './expenseDocumentsController.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const round2 = (n) => Math.round((n || 0) * 100) / 100
@@ -292,7 +293,8 @@ export const getExpense = async (req, res) => {
     const createdBy = expense.createdById
       ? await runUnscoped(() => prisma.user.findUnique({ where: { id: expense.createdById }, select: { id: true, name: true } }))
       : null
-    res.json({ expense: { ...expense, createdBy }, canDelete: canDeleteExpenses(req.propertyAccess) })
+    const documents = await prisma.expenseDocument.findMany({ where: { expenseId: expense.id }, orderBy: { createdAt: 'asc' } })
+    res.json({ expense: { ...expense, createdBy, documents: documents.map(expenseDocOut) }, canDelete: canDeleteExpenses(req.propertyAccess) })
   } catch (e) { fail(res, 'getExpense', e) }
 }
 
