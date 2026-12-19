@@ -7,6 +7,7 @@ import { useToast } from '../../../hooks/useToast'
 import { expensesApi } from '../../../api/client'
 import { GROUPS, PAID_FROM, MODES, today, dayKey } from './expenseUtils'
 import CategoryPicker from './CategoryPicker'
+import ExpenseAttachments from './ExpenseAttachments'
 
 const blank = (keep = {}) => ({
   type: 'expense', payee: '', categoryId: '', amount: '', date: today(), status: 'paid',
@@ -28,6 +29,16 @@ function Segmented({ label, value, options, onChange }) {
         ))}
       </div>
     </div>
+  )
+}
+
+// A titled block of related fields.
+function Section({ title, children }) {
+  return (
+    <section className="rounded-xl border border-line p-3.5 sm:p-4">
+      <h3 className="m-0 mb-3 text-[11px] font-semibold uppercase tracking-wider text-ink3">{title}</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">{children}</div>
+    </section>
   )
 }
 
@@ -54,6 +65,28 @@ export default function ExpenseModal({ expense, categories: activeCategories, pr
   const [propertyId, setPropertyId] = useState(initialPropertyId)
   const [propertyCategories, setPropertyCategories] = useState([])
   const categories = propertyId ? propertyCategories : activeCategories
+  const [queued, setQueued] = useState([])
+  const [savedDocs, setSavedDocs] = useState([])
+  const expenseId = expense?.id
+
+  useEffect(() => {
+    if (!expenseId) return
+    let off = false
+    expensesApi.get(expenseId, initialPropertyId)
+      .then(({ data }) => { if (!off) setSavedDocs(data.expense?.documents || []) })
+      .catch(() => {})
+    return () => { off = true }
+  }, [expenseId, initialPropertyId])
+
+  const removeSaved = async (doc) => {
+    if (!window.confirm(t('files.removeConfirm', { name: doc.name }))) return
+    try {
+      await expensesApi.removeDocument(expenseId, doc.id, propertyId)
+      setSavedDocs((list) => list.filter((d) => d.id !== doc.id))
+    } catch (err) {
+      toast(err.response?.data?.message || t('toast.failed'), 'error')
+    }
+  }
 
   useEffect(() => {
     let off = false
@@ -118,7 +151,18 @@ export default function ExpenseModal({ expense, categories: activeCategories, pr
     }
     try {
       const { data } = expense ? await expensesApi.update(expense.id, body, propertyId) : await expensesApi.create(body, propertyId)
-      toast(expense ? t('toast.updated', { payee: body.payee }) : t('toast.added', { payee: body.payee }))
+      // The entry is saved by now: a failed upload must not invite a second save.
+      let uploadError = null
+      if (queued.length) {
+        try {
+          await expensesApi.uploadDocuments(data.expense.id, queued, propertyId)
+        } catch (err) {
+          uploadError = err.response?.data?.message || t('files.uploadFailed')
+        }
+        setQueued([])
+      }
+      if (uploadError) toast(`${t('files.savedWithoutFiles')} ${uploadError}`, 'error')
+      else toast(expense ? t('toast.updated', { payee: body.payee }) : t('toast.added', { payee: body.payee }))
       onSaved(data.expense, another)
       if (another) {
         setForm((f) => blank({ type: f.type, date: f.date, paidFrom: f.paidFrom, paidByName: f.paidByName, paymentMode: f.paymentMode }))
@@ -138,64 +182,79 @@ export default function ExpenseModal({ expense, categories: activeCategories, pr
       isOpen
       onClose={onClose}
       title={expense ? t('form.editTitle') : t('form.addTitle')}
-      maxWidth="640px"
+      maxWidth="680px"
       footer={<>
         <Button variant="ghost" onClick={onClose} disabled={saving}>{t('common:cancel')}</Button>
         {!expense && <Button variant="ghost" onClick={() => save(true)} disabled={saving}>{t('form.saveAnother')}</Button>}
         <Button onClick={() => save(false)} disabled={saving}>{saving ? t('common:saving') : t('common:save')}</Button>
       </>}
     >
-      <form className="grid grid-cols-1 sm:grid-cols-2 gap-3.5" onSubmit={(e) => { e.preventDefault(); save(false) }} noValidate>
+      <form className="space-y-3.5" onSubmit={(e) => { e.preventDefault(); save(false) }} noValidate>
         {propertyOptions?.length > 0 && (
-          <Field className="sm:col-span-2" label={t('form.property')} required value={propertyId || ''}
+          <Field label={t('form.property')} required value={propertyId || ''}
             onChange={(e) => changeProperty(e.target.value)}
             options={propertyOptions.map((p) => ({ value: p.id, label: p.name }))} />
         )}
-        <div className="sm:col-span-2">
+
+        {/* Type, amount and date: tinted by direction of money */}
+        <div className={`rounded-xl p-3.5 sm:p-4 ${income ? 'bg-success-bg' : 'bg-danger-bg'}`}>
           <Segmented label={t('form.type')} value={form.type} onChange={(v) => set('type', v)} options={[
-            { value: 'expense', label: t('form.moneyOut'), activeClass: 'bg-danger-bg text-danger-text shadow-soft' },
-            { value: 'income', label: t('form.moneyIn'), activeClass: 'bg-success-bg text-success-text shadow-soft' },
+            { value: 'expense', label: t('form.moneyOut'), activeClass: 'bg-danger text-white shadow-soft' },
+            { value: 'income', label: t('form.moneyIn'), activeClass: 'bg-success text-white shadow-soft' },
           ]} />
+          <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <Field label={t('form.amount')} required type="number" inputMode="decimal" min="0" step="any" value={form.amount}
+              error={errors.amount} onChange={(e) => set('amount', e.target.value)} placeholder="0"
+              style={{ fontSize: 22, fontWeight: 700 }} />
+            <Field label={t('form.date')} required type="date" value={form.date} max={form.status === 'paid' ? today() : undefined}
+              error={errors.date} onChange={(e) => set('date', e.target.value)} />
+          </div>
         </div>
 
-        <Field label={income ? t('form.receivedFrom') : t('form.payee')} required value={form.payee} list="qv-expense-payees"
-          autoComplete="off" placeholder={t('form.payeePlaceholder')} error={errors.payee}
-          onChange={(e) => onPayee(e.target.value)} />
-        <datalist id="qv-expense-payees">
-          {payees.map((p) => <option key={p.payee} value={p.payee} />)}
-        </datalist>
+        <Section title={t('form.sections.details')}>
+          <Field label={income ? t('form.receivedFrom') : t('form.payee')} required value={form.payee} list="qv-expense-payees"
+            autoComplete="off" placeholder={t('form.payeePlaceholder')} error={errors.payee}
+            onChange={(e) => onPayee(e.target.value)} />
+          <datalist id="qv-expense-payees">
+            {payees.map((p) => <option key={p.payee} value={p.payee} />)}
+          </datalist>
 
-        <CategoryPicker label={t('form.category')} required groups={grouped} value={form.categoryId}
-          onChange={(id) => set('categoryId', id)} error={errors.categoryId} />
+          <CategoryPicker label={t('form.category')} required groups={grouped} value={form.categoryId}
+            onChange={(id) => set('categoryId', id)} error={errors.categoryId} />
 
-        {category?.group === 'refunds' && (
-          <p className="sm:col-span-2 -mt-1 flex items-start gap-2 rounded-lg bg-info-bg text-info-text px-3 py-2 text-xs">
-            <LuInfo size={14} className="shrink-0 mt-px" aria-hidden />
-            {t('form.refundHint')}
-          </p>
-        )}
+          {category?.group === 'refunds' && (
+            <p className="sm:col-span-2 -mt-1 mb-0 flex items-start gap-2 rounded-lg bg-info-bg text-info-text px-3 py-2 text-xs">
+              <LuInfo size={14} className="shrink-0 mt-px" aria-hidden />
+              {t('form.refundHint')}
+            </p>
+          )}
+        </Section>
 
-        <Field label={t('form.amount')} required type="number" inputMode="decimal" min="0" step="any" value={form.amount}
-          error={errors.amount} onChange={(e) => set('amount', e.target.value)} placeholder="0" />
-        <Field label={t('form.date')} required type="date" value={form.date} max={form.status === 'paid' ? today() : undefined}
-          error={errors.date} onChange={(e) => set('date', e.target.value)} />
+        <Section title={t('form.sections.payment')}>
+          <Segmented label={t('form.status')} value={form.status} onChange={(v) => set('status', v)} options={[
+            { value: 'paid', label: income ? t('form.received') : t('form.paid') },
+            { value: 'unpaid', label: income ? t('form.notReceived') : t('form.notPaid'), activeClass: 'bg-warning-bg text-warning-text shadow-soft' },
+          ]} />
+          <Segmented label={income ? t('form.receivedInto') : t('form.paidFrom')} value={form.paidFrom} onChange={(v) => set('paidFrom', v)}
+            options={PAID_FROM.map((p) => ({ value: p, label: t(`paidFrom.${p}`) }))} />
 
-        <Segmented label={t('form.status')} value={form.status} onChange={(v) => set('status', v)} options={[
-          { value: 'paid', label: income ? t('form.received') : t('form.paid') },
-          { value: 'unpaid', label: income ? t('form.notReceived') : t('form.notPaid'), activeClass: 'bg-warning-bg text-warning-text shadow-soft' },
-        ]} />
-        <Segmented label={income ? t('form.receivedInto') : t('form.paidFrom')} value={form.paidFrom} onChange={(v) => set('paidFrom', v)}
-          options={PAID_FROM.map((p) => ({ value: p, label: t(`paidFrom.${p}`) }))} />
+          <Field label={income ? t('form.receivedBy') : t('form.paidBy')} value={form.paidByName} placeholder={t('form.paidByPlaceholder')}
+            onChange={(e) => set('paidByName', e.target.value)} />
+          <Field label={t('form.mode')} value={form.paymentMode} onChange={(e) => set('paymentMode', e.target.value)}
+            options={MODES.map((m) => ({ value: m, label: t(`modes.${m}`) }))} />
 
-        <Field label={income ? t('form.receivedBy') : t('form.paidBy')} value={form.paidByName} placeholder={t('form.paidByPlaceholder')}
-          onChange={(e) => set('paidByName', e.target.value)} />
-        <Field label={t('form.mode')} value={form.paymentMode} onChange={(e) => set('paymentMode', e.target.value)}
-          options={MODES.map((m) => ({ value: m, label: t(`modes.${m}`) }))} />
+          <Field className="sm:col-span-2" label={t('form.reference')} value={form.reference} placeholder={t('form.referencePlaceholder')}
+            onChange={(e) => set('reference', e.target.value)} />
+        </Section>
 
-        <Field className="sm:col-span-2" label={t('form.reference')} value={form.reference} placeholder={t('form.referencePlaceholder')}
-          onChange={(e) => set('reference', e.target.value)} />
-        <Field className="sm:col-span-2" label={t('form.note')} textarea value={form.description} placeholder={t('form.notePlaceholder')}
-          onChange={(e) => set('description', e.target.value)} />
+        <Section title={t('form.sections.files')}>
+          <div className="sm:col-span-2">
+            <ExpenseAttachments expenseId={expenseId} propertyId={propertyId} saved={savedDocs} queued={queued}
+              onQueue={setQueued} onRemoveSaved={removeSaved} disabled={saving} />
+          </div>
+          <Field className="sm:col-span-2" label={t('form.note')} textarea value={form.description} placeholder={t('form.notePlaceholder')}
+            onChange={(e) => set('description', e.target.value)} />
+        </Section>
       </form>
     </Modal>
   )

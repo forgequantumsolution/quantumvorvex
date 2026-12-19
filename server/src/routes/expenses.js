@@ -16,6 +16,10 @@ import {
   deleteExpense,
 } from '../controllers/expensesController.js'
 
+import {
+  receiveExpenseDocs, uploadExpenseDocuments, getExpenseDocumentFile, deleteExpenseDocument,
+} from '../controllers/expenseDocumentsController.js'
+
 const router = express.Router()
 
 // Reads need VIEW, writes MANAGE (inferred from the method).
@@ -35,5 +39,9 @@ router.post('/',         validate(schemas.createExpense), createExpense)
 router.put('/:id',       validate(schemas.updateExpense), updateExpense)
 router.post('/:id/pay',  validate(schemas.payExpense), payExpense)
 router.delete('/:id',    deleteExpense)
+
+router.post('/:id/documents',          receiveExpenseDocs, uploadExpenseDocuments)
+router.get('/:id/documents/:docId',    getExpenseDocumentFile)
+router.delete('/:id/documents/:docId', deleteExpenseDocument)
 
 export default router

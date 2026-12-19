@@ -4,6 +4,8 @@ import { LuPencil, LuTrash2, LuCheck, LuArrowDownLeft, LuArrowUpRight } from 're
 import Modal from '../../ui/Modal'
 import { Button } from '../../ui-tw'
 import { expensesApi } from '../../../api/client'
+import { FileRow } from './ExpenseAttachments'
+import useOpenDocument from './useOpenDocument'
 import { formatCurrency, formatDate, formatDateTime } from '../../../utils/format'
 
 function Item({ label, children, wide }) {
@@ -35,6 +37,7 @@ export default function ExpenseDetailModal({ expense: row, propertyId, canManage
     return () => { off = true }
   }, [row.id, propertyId, t])
 
+  const openDoc = useOpenDocument(row.id, propertyId)
   const e = { ...row, ...full }
   const income = e.type === 'income'
   const unpaid = e.status === 'unpaid'
@@ -97,6 +100,17 @@ export default function ExpenseDetailModal({ expense: row, propertyId, canManage
           <Item label={t('detail.reference')}>{e.reference}</Item>
           <Item label={t('detail.note')} wide>{e.description}</Item>
         </dl>
+
+        {full?.documents?.length > 0 && (
+          <div>
+            <div className="text-xs text-ink3 mb-1.5">{t('form.sections.files')}</div>
+            <ul className="m-0 p-0 list-none space-y-2">
+              {full.documents.map((d) => (
+                <FileRow key={d.id} name={d.name} size={d.size} mimeType={d.mimeType} onOpen={() => openDoc(d)} />
+              ))}
+            </ul>
+          </div>
+        )}
 
         <dl className="grid grid-cols-1 sm:grid-cols-3 gap-x-5 gap-y-3 m-0 pt-4 border-t border-line">
           <Item label={t('detail.addedBy')}>{full ? (full.createdBy?.name || '—') : '…'}</Item>

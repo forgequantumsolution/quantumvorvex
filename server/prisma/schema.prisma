@@ -863,9 +863,23 @@ model Expense {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
   deletedAt   DateTime?
+  documents   ExpenseDocument[]
 
   @@index([propertyId, date])
   @@index([categoryId])
+}
+
+model ExpenseDocument {
+  id           String   @id @default(cuid())
+  expenseId    String
+  expense      Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  fileName     String // stored name in private-uploads/expenses
+  originalName String
+  mimeType     String
+  size         Int
+  createdAt    DateTime @default(now())
+
+  @@index([expenseId])
 }
 
 // ─── ADDON 4: STAFF ───────────────────────────────────────────────────────────

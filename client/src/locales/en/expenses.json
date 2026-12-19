@@ -174,7 +174,12 @@
     },
     "searchCategory": "Search categories",
     "noCategory": "No matching category",
-    "property": "Property"
+    "property": "Property",
+    "sections": {
+      "details": "Details",
+      "payment": "Payment",
+      "files": "Bills & receipts"
+    }
   },
   "dashboard": {
     "revenue": "Revenue",
@@ -336,5 +341,19 @@
     "updatedOn": "Last updated",
     "loadError": "Could not load this entry.",
     "noDeleteHint": "Only the owner or an admin can delete expenses."
+  },
+  "files": {
+    "upload": "Upload file",
+    "camera": "Take photo",
+    "hint": "Photo or PDF · up to {{max}} files, 8 MB each",
+    "invalid": "Only JPG, PNG, WebP or PDF files up to 8 MB.",
+    "tooMany": "You can attach up to {{max}} files.",
+    "pending": "uploads on save",
+    "open": "Open {{name}}",
+    "remove": "Remove {{name}}",
+    "removeConfirm": "Delete {{name}}? This cannot be undone.",
+    "openFailed": "Could not open the file.",
+    "uploadFailed": "Could not upload the files.",
+    "savedWithoutFiles": "Entry saved, but the files were not attached. Edit the entry to add them."
   }
 }
