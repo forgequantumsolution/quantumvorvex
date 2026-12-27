@@ -34,6 +34,7 @@ const STATUS_MAP = {
   // maintenance tickets
   Open: { tone: 'amber', key: 'open' },
   'In Progress': { tone: 'blue', key: 'inProgress' },
+  'On Hold': { tone: 'purple' },
   Resolved: { tone: 'green', key: 'resolved' },
   // priorities
   Low: { tone: 'grey', key: 'low' },

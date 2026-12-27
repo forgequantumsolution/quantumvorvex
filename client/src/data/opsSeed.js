@@ -27,9 +27,9 @@ export const AVAILABLE_ROOMS = [
   { number: '401', type: 'Executive', rate: 4200 },
 ]
 
-export const TICKET_CATEGORIES = ['Plumbing', 'Electrical', 'HVAC', 'Furniture', 'Housekeeping', 'Other']
+export const TICKET_CATEGORIES = ['Plumbing', 'Electrical', 'HVAC', 'Furniture', 'Appliances', 'WiFi', 'Housekeeping', 'Pest Control', 'Civil', 'Safety', 'Other']
 export const TICKET_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent']
-export const TICKET_STATUSES = ['Open', 'In Progress', 'Resolved']
+export const TICKET_STATUSES = ['Open', 'In Progress', 'On Hold', 'Resolved']
 
 export const SEED_BOOKINGS = [
   {

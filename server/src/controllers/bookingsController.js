@@ -71,6 +71,14 @@ const stayEnd = (stayType, fromDate, toDate, months) => {
   return new Date(new Date(fromDate).getTime() + DAY_MS)
 }
 
+// Nights/months a stay spent in rooms it has since moved out of, and what they
+// came to at those rooms' rates — fixed once the guest moved (BookingRoomChange).
+const NOT_MOVED = { units: 0, subtotal: 0 }
+const lockedStay = (changes = []) => changes.reduce((t, c) => ({
+  units:    +(t.units + c.units).toFixed(2),
+  subtotal: +(t.subtotal + c.charge).toFixed(2),
+}), NOT_MOVED)
+
 // Number of nights for a daily stay (min 1).
 const nightsBetween = (from, to) => {
   if (!to) return 1
@@ -83,11 +91,15 @@ const nightsBetween = (from, to) => {
  * The room rate is GST-INCLUSIVE: (subtotal − discount) already contains the tax,
  * so GST is *extracted* from it rather than added on top. Extra charges are added
  * after (outside the GST breakdown).
+ *
+ * `locked` is the part of the stay already spent in earlier rooms (see
+ * lockedStay): those nights/months keep the rate of the room they were spent in,
+ * and `roomRate` prices only what is left.
  */
-const computePricing = ({ stayType, fromDate, toDate, months, roomRate, discount = 0, taxRate = 0, extraCharges = 0, advance = 0 }) => {
+const computePricing = ({ stayType, fromDate, toDate, months, roomRate, discount = 0, taxRate = 0, extraCharges = 0, advance = 0, locked = NOT_MOVED }) => {
   const nights    = stayType === 'daily' ? nightsBetween(fromDate, toDate) : null
-  const units     = stayType === 'daily' ? nights : (months || 1)
-  const subtotal  = +(roomRate * units).toFixed(2)             // GST-inclusive gross
+  const units     = Math.max(0, (stayType === 'daily' ? nights : (months || 1)) - locked.units)
+  const subtotal  = +(locked.subtotal + roomRate * units).toFixed(2)   // GST-inclusive gross
   const gross     = Math.max(0, subtotal - discount)           // tax sits inside this
   const taxable   = +(gross / (1 + taxRate / 100)).toFixed(2)  // base value (ex-GST)
   const taxAmount = +(gross - taxable).toFixed(2)              // GST extracted from gross
@@ -105,21 +117,61 @@ const defaultTaxRate = async () => {
 
 const LIVE_STATUSES = ['Pending', 'Confirmed', 'CheckedIn']
 
+const startOfToday = () => { const x = new Date(); x.setHours(0, 0, 0, 0); return x }
+
+// A guest still in the room after their check-out day has passed has not left:
+// until they are checked out they hold the room through today, so a stay that
+// starts today can't be put on top of them. (Someone due out today is not
+// overdue — their room can be sold for tonight as usual.)
+const startsByToday = (from) => from < new Date(startOfToday().getTime() + DAY_MS)
+
 // Overlap filter for live bookings: existing.from < newEnd AND existing.end > newFrom.
 // An open-ended stay (no toDate) blocks everything after its start.
 const bookingOverlap = (from, end) => ({
   status: { in: LIVE_STATUSES },
   deletedAt: null,
   fromDate: { lt: end },
-  OR: [{ toDate: null }, { toDate: { gt: from } }],
+  OR: [
+    { toDate: null }, { toDate: { gt: from } },
+    ...(startsByToday(from) ? [{ status: 'CheckedIn', toDate: { lt: startOfToday() } }] : []),
+  ],
 })
 
 const guestOverlap = (from, end) => ({
   status: 'Active',
   deletedAt: null,
   checkInDate: { lt: end },
-  OR: [{ checkOutDate: null }, { checkOutDate: { gt: from } }],
+  OR: [
+    { checkOutDate: null }, { checkOutDate: { gt: from } },
+    ...(startsByToday(from) ? [{ checkOutDate: { lt: startOfToday() } }] : []),
+  ],
 })
+
+/**
+ * Who is physically in `roomId` (or that bed of it) right now, whatever their
+ * dates say: a checked-in booking, or an in-house guest no booking covers.
+ * Checked before putting someone into the room — check-in, or a mid-stay move —
+ * so two parties never end up in one room. Returns { bookingNo?, name } or null.
+ */
+const findInHouse = async (roomId, bedNo = null, ignoreBookingId = null, ignoreGuestId = null) => {
+  const sameBed = bedNo != null ? { OR: [{ bedNo }, { bedNo: null }] } : {}
+  const booking = await prisma.booking.findFirst({
+    where: { roomId, status: 'CheckedIn', deletedAt: null, ...(ignoreBookingId ? { id: { not: ignoreBookingId } } : {}), ...sameBed },
+    select: { bookingNo: true, guestName: true },
+  })
+  if (booking) return { bookingNo: booking.bookingNo, name: booking.guestName.split(',')[0].trim() }
+  const guest = await prisma.guest.findFirst({
+    where: {
+      roomId, status: { in: ['Active', 'Due'] }, deletedAt: null,
+      ...(ignoreGuestId ? { id: { not: ignoreGuestId } } : {}),
+      // Guests that came from a booking are covered by the check above.
+      bookings: { none: { status: 'CheckedIn', deletedAt: null } },
+      ...sameBed,
+    },
+    select: { name: true },
+  })
+  return guest ? { name: guest.name } : null
+}
 
 /**
  * Is `roomId` (or one bed of it) free for [from, end)? Conflicts with other live
@@ -200,6 +252,8 @@ const bookingInclude = {
   },
   guest: { select: { id: true, name: true, phone: true, status: true } },
   documents: { orderBy: { uploadedAt: 'asc' } },
+  roomChanges: { orderBy: { changedAt: 'asc' } },
+  paymentNotes: { orderBy: { createdAt: 'desc' } },
 }
 
 // ── Handlers ───────────────────────────────────────────────────────────────────
@@ -340,12 +394,16 @@ export const lookupGuestByPhone = async (req, res) => {
     ])
 
     if (!booking && !guest) return res.status(200).json({ found: false })
+    const documents = await documentsOnFile(phone)
 
     // Prefer the booking (it carries occupancy + source); fall back to the guest
     // record for walk-ins that were checked in without one.
     return res.status(200).json({
       found: true,
       visits,
+      // ID scans and other papers held from earlier stays — the form offers to
+      // carry them onto the new booking instead of asking for them again.
+      documents,
       guest: {
         guestName:    booking?.guestName    || guest?.name        || '',
         guestPhone:   booking?.guestPhone   || guest?.phone       || phone,
@@ -378,6 +436,45 @@ export const lookupGuestByPhone = async (req, res) => {
     logger.error('lookupGuestByPhone error', { error: err.message })
     return res.status(500).json({ message: 'Internal server error.' })
   }
+}
+
+// ── Documents on file for a returning guest ──
+// Photos are of the person on the day (taken fresh at each booking), not papers.
+const NOT_PAPERS = ['guestphoto', 'checkoutphoto']
+const isPaper = (docType) => !NOT_PAPERS.includes(String(docType || '').toLowerCase().replace(/[^a-z]/g, ''))
+
+// The file behind a stored document URL, if it is one of ours and still on disk.
+const docFile = (url) => {
+  if (!/^\/uploads\/documents\/[^/\\]+$/.test(String(url || ''))) return null
+  const file = path.join(docsDir, path.basename(url))
+  return fs.existsSync(file) ? file : null
+}
+
+// Every paper uploaded for this phone number — on earlier bookings or on the
+// guest record — newest copy of each kind (e.g. one "Aadhaar — Front").
+const documentsOnFile = async (phone) => {
+  const [onBookings, onGuests] = await Promise.all([
+    prisma.bookingDocument.findMany({
+      where: { booking: { deletedAt: null, guestPhone: { contains: phone } } },
+      orderBy: { uploadedAt: 'desc' }, take: 80,
+    }),
+    prisma.document.findMany({
+      where: { guest: { deletedAt: null, phone: { contains: phone } } },
+      orderBy: { uploadedAt: 'desc' }, take: 80,
+    }),
+  ])
+  const seen = new Set()
+  return [
+    ...onBookings.map((d) => ({ ...d, kind: 'booking' })),
+    ...onGuests.map((d) => ({ ...d, kind: 'guest' })),
+  ]
+    .sort((a, b) => b.uploadedAt - a.uploadedAt)
+    .filter((d) => {
+      if (!isPaper(d.docType) || seen.has(d.docType) || !docFile(d.url)) return false
+      seen.add(d.docType)
+      return true
+    })
+    .map((d) => ({ id: d.id, kind: d.kind, docType: d.docType, url: d.url, uploadedAt: d.uploadedAt }))
 }
 
 // Check the stay shape shared by single and group creates. Returns
@@ -433,6 +530,10 @@ const buildBookingData = (b, room, from, taxRate) => {
     extraCharges: tenancy ? 0 : b.extraCharges ?? 0,
     amount:       priced.amount,
     advance:      b.advance ?? 0,
+    // Only meaningful with money taken; cleared otherwise so a zero advance
+    // never carries a stray method.
+    advanceMethod:    (b.advance ?? 0) > 0 ? b.advanceMethod || 'cash' : null,
+    advanceReference: (b.advance ?? 0) > 0 ? b.advanceReference || null : null,
     balance:      priced.balance,
     paymentStatus: priced.paymentStatus,
     securityDeposit: b.securityDeposit ?? 0,
@@ -659,6 +760,291 @@ export const getBedAvailability = async (req, res) => {
   }
 }
 
+// POST /bookings/:id/payment-notes { kind, amount?, note } — write down a payment
+// mistake on a booking, at any stage including after check-out. It is a record
+// for the owner, signed with who wrote it and when: no payment, balance or report
+// figure changes, and notes can't be edited or removed afterwards.
+export const addPaymentNote = async (req, res) => {
+  try {
+    const { id } = req.params
+    const booking = await prisma.booking.findUnique({ where: { id }, select: { id: true, bookingNo: true } })
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' })
+    const author = req.user?.userId
+      ? await prisma.user.findUnique({ where: { id: req.user.userId }, select: { name: true } })
+      : null
+    await prisma.bookingPaymentNote.create({
+      data: {
+        bookingId: id,
+        kind: req.body.kind,
+        amount: req.body.amount ?? null,
+        note: req.body.note,
+        createdById: req.user?.userId || null,
+        createdByName: author?.name || null,
+      },
+    })
+    logger.info('Payment mistake noted', { event: 'BOOKING', bookingNo: booking.bookingNo, kind: req.body.kind })
+    return res.status(201).json({ booking: await prisma.booking.findUnique({ where: { id }, include: bookingInclude }) })
+  } catch (err) {
+    logger.error('addPaymentNote error', { error: err.message })
+    return res.status(500).json({ message: 'Internal server error.' })
+  }
+}
+
+// ── Room / bed change ──────────────────────────────────────────────────────────
+
+const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
+
+// Nights (or, for a fixed monthly stay, months) spent in the room the guest is
+// in now — time since arrival less what earlier rooms already account for. Only
+// a guest who has arrived has used any; a tenancy is billed by month instead.
+const unitsInCurrentRoom = (booking, lockedUnits, now) => {
+  if (booking.status !== 'CheckedIn' || isTenancy(booking)) return 0
+  const days  = Math.max(0, Math.round((dayStart(now) - dayStart(booking.fromDate)) / DAY_MS))
+  const daily = booking.stayType === 'daily'
+  const total = daily ? (booking.nights || 1) : (booking.months || 1)
+  const since = daily ? days : +(days / 30).toFixed(2)
+  return Math.max(0, +(Math.min(since, total) - lockedUnits).toFixed(2))
+}
+
+// The dates the new room must be free for: from now (or arrival, if the guest is
+// not in yet) to the end of the stay.
+const moveWindow = (booking, now) => {
+  const start = booking.status === 'CheckedIn' ? now : new Date(booking.fromDate)
+  const end   = isTenancy(booking) ? OPEN_END : stayEnd(booking.stayType, booking.fromDate, booking.toDate, booking.months)
+  // A guest staying past their check-out still needs the room tonight.
+  return { start, end: end > start ? end : new Date(start.getTime() + DAY_MS) }
+}
+
+const placeLabel = (roomNumber, bedNo) => `Room ${roomNumber}${bedNo != null ? ` · Bed ${bedLabel(bedNo)}` : ''}`
+
+const loadForMove = (id) => prisma.booking.findUnique({
+  where: { id },
+  include: { room: { include: { type: true } }, roomChanges: { orderBy: { changedAt: 'asc' } } },
+})
+
+// GET /bookings/:id/change-room — where this stay could move to: every room with
+// its free beds for the rest of the stay and the rate it would be charged, plus
+// the figures the form needs to preview the new bill.
+export const getRoomChangeOptions = async (req, res) => {
+  try {
+    const booking = await loadForMove(req.params.id)
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' })
+    if (!LIVE_STATUSES.includes(booking.status)) {
+      return res.status(400).json({ message: `A ${booking.status} booking can't change rooms.`, code: 'ERR_LOCKED' })
+    }
+    const now = new Date()
+    const { start, end } = moveWindow(booking, now)
+    const [rooms, bookings, guests] = await Promise.all([
+      prisma.room.findMany({ where: { deletedAt: null, status: { not: 'maintenance' } }, include: { type: true }, orderBy: { number: 'asc' } }),
+      prisma.booking.findMany({ where: { id: { not: booking.id }, ...bookingOverlap(start, end) }, select: { roomId: true, bedNo: true } }),
+      prisma.guest.findMany({
+        where: { ...(booking.guestId ? { id: { not: booking.guestId } } : {}), ...guestOverlap(start, end) },
+        select: { roomId: true, bedNo: true },
+      }),
+    ])
+    // A guest moving now can't go where someone is still in house, even one
+    // due out today.
+    const inHouse = booking.status !== 'CheckedIn' ? [] : [
+      ...await prisma.booking.findMany({
+        where: { id: { not: booking.id }, status: 'CheckedIn', deletedAt: null }, select: { roomId: true, bedNo: true },
+      }),
+      ...await prisma.guest.findMany({
+        where: { ...(booking.guestId ? { id: { not: booking.guestId } } : {}), status: { in: ['Active', 'Due'] }, deletedAt: null },
+        select: { roomId: true, bedNo: true },
+      }),
+    ]
+    const holds = [...bookings, ...guests, ...inHouse]
+
+    const tenancy = isTenancy(booking)
+    const locked  = lockedStay(booking.roomChanges)
+    const stayed  = unitsInCurrentRoom(booking, locked.units, now)
+    const total   = tenancy ? null : booking.stayType === 'daily' ? (booking.nights || 1) : (booking.months || 1)
+    return res.status(200).json({
+      rooms: rooms.map((r) => {
+        const inRoom = holds.filter((h) => h.roomId === r.id)
+        const beds = hasBeds(r)
+          ? Array.from({ length: r.bedCount }, (_, i) => ({
+              bedNo: i + 1, label: bedLabel(i + 1),
+              free: !inRoom.some((h) => h.bedNo == null || h.bedNo === i + 1),
+            }))
+          : []
+        return {
+          id: r.id, number: r.number, type: r.type?.name || null, floor: r.floor, bedCount: r.bedCount || 1,
+          wholeFree: inRoom.length === 0,
+          wholeRate: defaultRate(r, booking.stayType, null),
+          bedRate:   hasBeds(r) ? defaultRate(r, booking.stayType, 1) : null,
+          beds,
+        }
+      }),
+      stay: {
+        tenancy,
+        unit: booking.stayType === 'daily' ? 'night' : 'month',
+        total,
+        lockedUnits: locked.units,
+        lockedCharge: locked.subtotal,
+        stayed,
+        left: tenancy ? null : Math.max(0, +(total - locked.units - stayed).toFixed(2)),
+        // Tenancy: days of the month already billed at the old rent that are still to come.
+        billedDaysLeft: tenancy && booking.rentBilledUntil
+          ? Math.max(0, Math.round((dayStart(booking.rentBilledUntil) - dayStart(now)) / DAY_MS)) : 0,
+      },
+      history: booking.roomChanges,
+    })
+  } catch (err) {
+    logger.error('getRoomChangeOptions error', { error: err.message })
+    return res.status(500).json({ message: 'Internal server error.' })
+  }
+}
+
+// POST /bookings/:id/change-room { roomId, bedNo?, roomRate?, adjustment?, reason? }
+// Moves a live booking — and the guest, once checked in — to another room or bed.
+//   - Day / fixed-term stay: the nights already spent stay billed at the old
+//     room's rate; the rest of the stay is re-priced at the new one.
+//   - PG tenancy: the new rent applies from the next monthly invoice; the month
+//     already billed is left alone unless a one-time `adjustment` is charged.
+// Both rooms' occupancy is re-derived, so the old room or bed is free at once.
+export const changeBookingRoom = async (req, res) => {
+  try {
+    const { id } = req.params
+    const booking = await loadForMove(id)
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' })
+    if (!LIVE_STATUSES.includes(booking.status)) {
+      return res.status(400).json({ message: `A ${booking.status} booking can't change rooms.`, code: 'ERR_LOCKED' })
+    }
+
+    const b = req.body
+    const room = await prisma.room.findUnique({ where: { id: b.roomId }, include: { type: true } })
+    if (!room || room.deletedAt) return res.status(404).json({ message: 'Room not found.' })
+    if (room.status === 'maintenance') {
+      return res.status(400).json({ message: `Room ${room.number} is under maintenance.`, code: 'ERR_ROOM_UNAVAILABLE' })
+    }
+    const bedNo = b.bedNo ?? null
+    const bedMsg = bedError(room, bedNo)
+    if (bedMsg) return res.status(400).json({ message: bedMsg, code: 'ERR_VALIDATION' })
+    if (room.id === booking.roomId && bedNo === (booking.bedNo ?? null)) {
+      return res.status(400).json({ message: 'The guest is already there — pick another room or bed.', code: 'ERR_VALIDATION' })
+    }
+
+    const now = new Date()
+    const { start, end } = moveWindow(booking, now)
+    const conflict = await findConflict(room.id, start, end, id, booking.guestId, bedNo)
+    if (conflict) {
+      return res.status(409).json({ message: conflictMessage(room, conflict, bedNo), code: 'ERR_ROOM_UNAVAILABLE', conflict })
+    }
+    // Moving in right now: whoever is in the new room must be out of it first.
+    const inHouse = booking.status === 'CheckedIn' ? await findInHouse(room.id, bedNo, id, booking.guestId) : null
+    if (inHouse) {
+      return res.status(409).json({
+        message: `${placeLabel(room.number, bedNo)} is still occupied by ${inHouse.name}${inHouse.bookingNo ? ` (${inHouse.bookingNo})` : ''}. Check them out first.`,
+        code: 'ERR_ROOM_OCCUPIED',
+      })
+    }
+
+    const tenancy  = isTenancy(booking)
+    const roomRate = b.roomRate ?? defaultRate(room, booking.stayType, bedNo)
+    const locked   = lockedStay(booking.roomChanges)
+    const stayed   = unitsInCurrentRoom(booking, locked.units, now)
+    const charge   = +(booking.roomRate * stayed).toFixed(2)
+    const priced   = tenancy ? null : computePricing({
+      ...booking, roomRate,
+      locked: { units: +(locked.units + stayed).toFixed(2), subtotal: +(locked.subtotal + charge).toFixed(2) },
+    })
+    const adjustment = tenancy && booking.status === 'CheckedIn' && booking.guestId ? +(b.adjustment || 0).toFixed(2) : 0
+
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.bookingRoomChange.create({
+        data: {
+          bookingId: id,
+          fromRoomId: booking.roomId, fromRoomNumber: booking.room.number, fromRoomType: booking.room.type?.name || null,
+          fromBedNo: booking.bedNo, fromRate: booking.roomRate,
+          toRoomId: room.id, toRoomNumber: room.number, toBedNo: bedNo, toRate: roomRate,
+          units: stayed, charge,
+          reason: b.reason || null,
+          changedBy: req.user?.userId || null,
+          changedAt: now,
+        },
+      })
+      const updated = await tx.booking.update({
+        where: { id },
+        data: {
+          roomId: room.id, bedNo, roomRate,
+          ...(priced && {
+            subtotal: priced.subtotal, taxAmount: priced.taxAmount, amount: priced.amount,
+            balance: priced.balance, paymentStatus: priced.paymentStatus,
+          }),
+        },
+      })
+      if (booking.guestId) {
+        await tx.guest.update({ where: { id: booking.guestId }, data: { roomId: room.id, bedNo, roomRate } })
+      }
+      if (adjustment > 0) {
+        await invoiceTenancy(tx, updated, { period: `Room change to ${placeLabel(room.number, bedNo)}`, rent: adjustment })
+      }
+      await syncRoomOccupancy(tx, room.id, { checkIn: booking.status === 'CheckedIn' })
+      if (room.id !== booking.roomId) await syncRoomOccupancy(tx, booking.roomId)
+      return tx.booking.findUnique({ where: { id }, include: bookingInclude })
+    })
+
+    logger.info('Booking moved', {
+      event: 'BOOKING', bookingNo: booking.bookingNo,
+      from: placeLabel(booking.room.number, booking.bedNo), to: placeLabel(room.number, bedNo),
+    })
+    return res.status(200).json({ booking: result })
+  } catch (err) {
+    logger.error('changeBookingRoom error', { error: err.message })
+    return res.status(500).json({ message: 'Internal server error.' })
+  }
+}
+
+// GET /bookings/room-availability?from=&to= — for every room, whether it (or any
+// bed of it) is free over [from, to). No `to` = an open-ended tenancy. Drives the
+// room picker on the booking form, so a room that is occupied today but free for
+// the dates asked — after its guest's check-out — can be booked ahead.
+export const getRoomAvailability = async (req, res) => {
+  try {
+    const from = new Date(req.query.from)
+    const end  = req.query.to ? new Date(req.query.to) : OPEN_END
+    if (isNaN(from) || isNaN(end) || end <= from) {
+      return res.status(400).json({ message: 'from (and to after it, if given) are required.' })
+    }
+    const [rooms, bookings, guests] = await Promise.all([
+      prisma.room.findMany({ where: { deletedAt: null }, select: { id: true, bedCount: true } }),
+      prisma.booking.findMany({
+        where: bookingOverlap(from, end),
+        select: { roomId: true, bedNo: true, bookingNo: true, guestName: true, toDate: true, guestId: true },
+        orderBy: { fromDate: 'asc' },
+      }),
+      prisma.guest.findMany({
+        where: guestOverlap(from, end),
+        select: { id: true, roomId: true, bedNo: true, name: true, checkOutDate: true },
+      }),
+    ])
+    const covered = new Set(bookings.map((b) => b.guestId).filter(Boolean))
+    const holds = [
+      ...bookings.map((b) => ({ roomId: b.roomId, bedNo: b.bedNo, bookingNo: b.bookingNo, name: b.guestName.split(',')[0].trim(), until: b.toDate })),
+      ...guests.filter((g) => !covered.has(g.id)).map((g) => ({ roomId: g.roomId, bedNo: g.bedNo, name: g.name, until: g.checkOutDate })),
+    ]
+    return res.status(200).json({
+      rooms: Object.fromEntries(rooms.map((r) => {
+        const inRoom = holds.filter((h) => h.roomId === r.id)
+        const beds = hasBeds(r) ? r.bedCount : 1
+        const freeBeds = inRoom.some((h) => h.bedNo == null) ? 0
+          : hasBeds(r) ? beds - new Set(inRoom.map((h) => h.bedNo)).size : inRoom.length ? 0 : 1
+        const h = inRoom[0]
+        return [r.id, {
+          free: freeBeds > 0,
+          wholeFree: inRoom.length === 0,
+          freeBeds,
+          heldBy: h ? { bookingNo: h.bookingNo || null, name: h.name, until: h.until } : null,
+        }]
+      })),
+    })
+  } catch (err) {
+    logger.error('getRoomAvailability error', { error: err.message })
+    return res.status(500).json({ message: 'Internal server error.' })
+  }
+}
+
 // POST /bookings/:id/documents — attach one or more ID documents to a booking.
 // Files come as multipart field "documents"; their labels come as "docTypes"
 // (a JSON array, repeated field, or single value) aligned by upload order.
@@ -700,10 +1086,42 @@ export const uploadBookingDocuments = async (req, res) => {
 }
 
 // PUT /bookings/:id — general edit (recomputes pricing)
+// POST /bookings/:id/documents/reuse { documents: [{ kind, id }] } — attach papers
+// already on file (from the guest's earlier stays) to this booking. Each file is
+// copied, so removing a document from one booking never takes it from another.
+export const reuseBookingDocuments = async (req, res) => {
+  try {
+    const { id } = req.params
+    const booking = await prisma.booking.findUnique({ where: { id }, select: { id: true } })
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' })
+
+    const created = []
+    for (const pick of req.body.documents) {
+      const src = pick.kind === 'guest'
+        ? await prisma.document.findUnique({ where: { id: pick.id } })
+        : await prisma.bookingDocument.findUnique({ where: { id: pick.id } })
+      const file = src && docFile(src.url)
+      if (!file) continue
+      const ext = path.extname(file)
+      const name = `${path.basename(file, ext).replace(/-\d{10,}$/, '')}-${Date.now()}${created.length}${ext}`
+      await fs.promises.copyFile(file, path.join(docsDir, name))
+      created.push(await prisma.bookingDocument.create({
+        data: { bookingId: id, docType: src.docType, url: `/uploads/documents/${name}`, verified: src.verified },
+      }))
+    }
+
+    logger.info('Booking documents reused', { event: 'BOOKING', bookingId: id, count: created.length })
+    return res.status(201).json({ documents: created, skipped: req.body.documents.length - created.length })
+  } catch (err) {
+    logger.error('reuseBookingDocuments error', { error: err.message })
+    return res.status(500).json({ message: 'Internal server error.' })
+  }
+}
+
 export const updateBooking = async (req, res) => {
   try {
     const { id } = req.params
-    const existing = await prisma.booking.findUnique({ where: { id }, include: { room: true } })
+    const existing = await prisma.booking.findUnique({ where: { id }, include: { room: true, roomChanges: true } })
     if (!existing) return res.status(404).json({ message: 'Booking not found.' })
     if (['CheckedOut', 'Cancelled'].includes(existing.status)) {
       return res.status(400).json({ message: `A ${existing.status} booking cannot be edited.`, code: 'ERR_LOCKED' })
@@ -733,6 +1151,18 @@ export const updateBooking = async (req, res) => {
     const from = new Date(merged.fromDate)
     const end  = tenancy ? OPEN_END : stayEnd(merged.stayType, from, merged.toDate, merged.months)
 
+    // Time already spent in earlier rooms stays billed at their rates, so the
+    // stay can't be cut shorter than that.
+    const locked = lockedStay(existing.roomChanges)
+    if (!tenancy && locked.units > 0) {
+      const total = merged.stayType === 'daily' ? nightsBetween(from, merged.toDate) : (merged.months || 1)
+      if (total < locked.units) {
+        return res.status(400).json({
+          message: 'The stay can\'t end before the guest changed rooms.', code: 'ERR_DATE_RANGE',
+        })
+      }
+    }
+
     // Moving to another bed of the same room (PG).
     const bedNo = b.bedNo !== undefined ? b.bedNo : existing.bedNo
     const bedMsg = b.bedNo !== undefined ? bedError(existing.room, bedNo) : null
@@ -740,7 +1170,10 @@ export const updateBooking = async (req, res) => {
 
     // If dates or bed changed, re-check availability
     if (b.fromDate || b.toDate !== undefined || b.months || bedNo !== existing.bedNo) {
-      const conflict = await findConflict(existing.roomId, from, end, id, existing.guestId, bedNo)
+      // After a room change the guest holds this room only from the move on —
+      // whoever had it before that is not a clash.
+      const inRoomFrom = new Date(Math.max(from, ...existing.roomChanges.map((c) => new Date(c.changedAt).getTime())))
+      const conflict = await findConflict(existing.roomId, inRoomFrom, end, id, existing.guestId, bedNo)
       if (conflict) {
         const what = bedNo != null ? `Bed ${bedLabel(bedNo)}` : 'Room'
         return res.status(409).json({ message: `${what} is no longer available for these dates.`, code: 'ERR_ROOM_UNAVAILABLE', conflict })
@@ -752,7 +1185,7 @@ export const updateBooking = async (req, res) => {
     const priced = tenancy
       ? { nights: null, subtotal: existing.subtotal, taxAmount: existing.taxAmount,
           ...tenancyTotals({ amount: existing.amount, advance: merged.advance }) }
-      : computePricing(merged)
+      : computePricing({ ...merged, locked })
     const data = {
       ...(b.guestName !== undefined && { guestName: b.guestName }),
       ...(b.guestPhone !== undefined && { guestPhone: b.guestPhone }),
@@ -780,6 +1213,12 @@ export const updateBooking = async (req, res) => {
       taxRate:      merged.taxRate,
       extraCharges: tenancy ? existing.extraCharges : merged.extraCharges,
       advance:      merged.advance,
+      // Before check-in the method can still be corrected; once the advance has
+      // been logged as a Payment (check-in) the ledger row is the record.
+      ...(existing.guestId ? {} : {
+        advanceMethod:    merged.advance > 0 ? (b.advanceMethod !== undefined ? b.advanceMethod : existing.advanceMethod) || 'cash' : null,
+        advanceReference: merged.advance > 0 ? (b.advanceReference !== undefined ? b.advanceReference : existing.advanceReference) || null : null,
+      }),
       nights:       priced.nights,
       subtotal:     priced.subtotal,
       taxAmount:    priced.taxAmount,
@@ -851,6 +1290,17 @@ export const checkInBooking = async (req, res) => {
       return res.status(400).json({ message: `Cannot check in a ${booking.status} booking.` })
     }
 
+    // The room must be empty first: the last guest may still be in it, not yet
+    // checked out. Two parties in one room would both show as its occupants.
+    const inHouse = await findInHouse(booking.roomId, booking.bedNo, id)
+    if (inHouse) {
+      const where = booking.bedNo != null ? `Bed ${bedLabel(booking.bedNo)} in Room ${booking.room.number}` : `Room ${booking.room.number}`
+      return res.status(409).json({
+        message: `${where} is still occupied by ${inHouse.name}${inHouse.bookingNo ? ` (${inHouse.bookingNo})` : ''}. Check them out first.`,
+        code: 'ERR_ROOM_OCCUPIED',
+      })
+    }
+
     const idType   = req.body.idType   ?? booking.idType   ?? 'Other'
     // bookingNo is already "BKG-1015" — prefixing it again produced "BKG-BKG-1015".
     const idNumber = req.body.idNumber ?? booking.idNumber ?? booking.bookingNo
@@ -894,6 +1344,25 @@ export const checkInBooking = async (req, res) => {
       if (booking.securityDeposit > 0) {
         await tx.payment.create({
           data: { guestId: guest.id, amount: booking.securityDeposit, method: 'cash', reference: 'Security deposit', type: 'advance' },
+        })
+      }
+
+      // The advance was taken before there was a guest to hang a Payment on, so
+      // it is logged now — with the method picked on the booking, and dated when
+      // the booking was made, the day the money came in. Anything added to it at
+      // check-in is today's money. (A tenancy's credit is then set against rent
+      // by method 'advance' rows, which the reports leave out, so nothing is
+      // counted twice.)
+      const atBooking = Math.min(booking.advance, advance)
+      const advanceRow = { guestId: guest.id, method: booking.advanceMethod || 'cash', type: 'advance' }
+      if (atBooking > 0) {
+        await tx.payment.create({
+          data: { ...advanceRow, amount: atBooking, reference: booking.advanceReference || `Advance · ${booking.bookingNo}`, createdAt: booking.createdAt },
+        })
+      }
+      if (advance > atBooking) {
+        await tx.payment.create({
+          data: { ...advanceRow, amount: +(advance - atBooking).toFixed(2), reference: `Advance · ${booking.bookingNo}` },
         })
       }
 
@@ -1231,6 +1700,7 @@ export const getBookingInvoice = async (req, res) => {
       include: {
         room: { include: { type: true } },
         guest: { include: { payments: { orderBy: { createdAt: 'asc' } } } },
+        roomChanges: { orderBy: { changedAt: 'asc' } },
       },
     })
     if (!booking) return res.status(404).json({ message: 'Booking not found.' })
@@ -1347,7 +1817,47 @@ export const updateInvoiceNo = async (req, res) => {
   }
 }
 
-// POST /bookings/:id/cancel
+// What the guest has paid on a booking: the advance (every payment so far) plus
+// the security deposit taken with it.
+const moneyReceived = (b) => +((b.advance || 0) + (b.securityDeposit || 0) - (b.depositUsed || 0)).toFixed(2)
+
+// The guest record payments hang on. A booking cancelled before check-in has
+// none, so one is made — marked Cancelled, never in house — and the money taken
+// with the booking is logged on it, as check-in would have done. Without this
+// a cancellation charge that was kept would be missing from collections.
+const ledgerGuest = async (tx, booking) => {
+  if (booking.guestId) return booking.guestId
+  const guest = await tx.guest.create({
+    data: {
+      docId: `G-${booking.bookingNo}`,
+      name: booking.guestName, phone: booking.guestPhone || 'N/A', email: booking.guestEmail, address: booking.guestAddress,
+      nationality: booking.nationality,
+      idType: booking.idType || 'Other', idNumber: booking.idNumber || booking.bookingNo,
+      stayType: booking.stayType, roomId: booking.roomId, bedNo: booking.bedNo,
+      checkInDate: booking.fromDate, checkOutDate: new Date(),
+      months: booking.months, roomRate: booking.roomRate,
+      occupants: booking.adults + booking.children, source: booking.source,
+      status: 'Cancelled',
+    },
+  })
+  const row = { guestId: guest.id, type: 'advance', createdAt: booking.createdAt }
+  if (booking.advance > 0) {
+    await tx.payment.create({
+      data: { ...row, amount: booking.advance, method: booking.advanceMethod || 'cash', reference: booking.advanceReference || `Advance · ${booking.bookingNo}` },
+    })
+  }
+  if (booking.securityDeposit > 0) {
+    await tx.payment.create({ data: { ...row, amount: booking.securityDeposit, method: 'cash', reference: 'Security deposit' } })
+  }
+  await tx.booking.update({ where: { id: booking.id }, data: { guestId: guest.id } })
+  return guest.id
+}
+
+// POST /bookings/:id/cancel { reason, note, refund, refundPaid, refundMethod, refundReference }
+// Cancels a booking and settles its money in one step: of what the guest paid,
+// `refund` goes back to them and the rest is kept as the cancellation charge.
+// A refund handed over now is logged as a payment out; with refundPaid: false it
+// stays owed (refundDue) until POST /bookings/:id/cancel-refund pays it.
 export const cancelBooking = async (req, res) => {
   try {
     const { id } = req.params
@@ -1357,10 +1867,41 @@ export const cancelBooking = async (req, res) => {
       return res.status(400).json({ message: `Booking is already ${booking.status}.` })
     }
 
+    const received = moneyReceived(booking)
+    const refund = +(req.body.refund || 0).toFixed(2)
+    if (refund > received) {
+      return res.status(400).json({ message: `Only ₹${received} has been paid on this booking — the refund can't be more.`, code: 'ERR_VALIDATION' })
+    }
+    const paidNow = refund > 0 && req.body.refundPaid !== false
+    const author = req.user?.userId
+      ? await prisma.user.findUnique({ where: { id: req.user.userId }, select: { name: true } })
+      : null
+
     const result = await prisma.$transaction(async (tx) => {
+      // Money was taken: make sure it is in the ledger before any of it goes back.
+      const guestId = received > 0 ? await ledgerGuest(tx, booking) : booking.guestId
+      if (paidNow) {
+        await tx.payment.create({
+          data: {
+            guestId, amount: refund, method: req.body.refundMethod || 'cash', type: 'refund',
+            reference: req.body.refundReference || `Cancellation refund · ${booking.bookingNo}`,
+          },
+        })
+      }
       const updated = await tx.booking.update({
         where: { id },
-        data: { status: 'Cancelled', cancelledAt: new Date(), cancelReason: req.body.reason || null },
+        data: {
+          status: 'Cancelled', cancelledAt: new Date(),
+          cancelReason: req.body.reason || null,
+          cancelNote: req.body.note || null,
+          cancelledBy: author?.name || null,
+          cancelCharge: +(received - refund).toFixed(2),
+          refundDue: paidNow ? 0 : refund,
+          ...(paidNow && {
+            refundAmount: +(booking.refundAmount + refund).toFixed(2), refundedAt: new Date(),
+            refundMethod: req.body.refundMethod || 'cash', refundReference: req.body.refundReference || null,
+          }),
+        },
         include: bookingInclude,
       })
       await cancelBookingMeals(tx, id)
@@ -1372,10 +1913,44 @@ export const cancelBooking = async (req, res) => {
       return updated
     })
 
-    logger.info('Booking cancelled', { event: 'BOOKING', bookingNo: booking.bookingNo })
+    logger.info('Booking cancelled', { event: 'BOOKING', bookingNo: booking.bookingNo, received, refund, paidNow })
     return res.status(200).json({ booking: result })
   } catch (err) {
     logger.error('cancelBooking error', { error: err.message })
+    return res.status(500).json({ message: 'Internal server error.' })
+  }
+}
+
+// POST /bookings/:id/cancel-refund { method, reference } — hand over the refund
+// that was promised when the booking was cancelled.
+export const payCancelRefund = async (req, res) => {
+  try {
+    const { id } = req.params
+    const booking = await prisma.booking.findUnique({ where: { id } })
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' })
+    if (booking.status !== 'Cancelled' || !(booking.refundDue > 0) || !booking.guestId) {
+      return res.status(400).json({ message: 'This booking has no refund waiting to be paid.' })
+    }
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.payment.create({
+        data: {
+          guestId: booking.guestId, amount: booking.refundDue, method: req.body.method, type: 'refund',
+          reference: req.body.reference || `Cancellation refund · ${booking.bookingNo}`,
+        },
+      })
+      return tx.booking.update({
+        where: { id },
+        data: {
+          refundAmount: +(booking.refundAmount + booking.refundDue).toFixed(2), refundDue: 0, refundedAt: new Date(),
+          refundMethod: req.body.method, refundReference: req.body.reference || null,
+        },
+        include: bookingInclude,
+      })
+    })
+    logger.info('Cancellation refund paid', { event: 'BOOKING', bookingNo: booking.bookingNo, amount: booking.refundDue })
+    return res.status(200).json({ booking: result })
+  } catch (err) {
+    logger.error('payCancelRefund error', { error: err.message })
     return res.status(500).json({ message: 'Internal server error.' })
   }
 }

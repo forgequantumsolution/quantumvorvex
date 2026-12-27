@@ -20,6 +20,9 @@ const localInput = (d) => {
   return x.toISOString().slice(0, 16)
 }
 
+// ID cards with details on both sides: the back scan is required too.
+const TWO_SIDED = ['aadhaar', 'driving_licence', 'voter_id']
+
 const fromVisitor = (v) => ({
   ...EMPTY,
   ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, v[k] == null ? (k === 'idType' ? '' : EMPTY[k]) : String(v[k])])),
@@ -79,7 +82,16 @@ export default function VisitorModal({ visitor, onClose, onSaved }) {
     if (form.name.trim().length < 2) e.name = t('form.errors.name')
     if (!PHONE_RE.test(phone)) e.phone = t('form.errors.phone')
     if (form.email.trim() && !EMAIL_RE.test(form.email.trim())) e.email = t('form.errors.email')
-    if (form.idType === 'aadhaar' && form.idNumber.trim() && !AADHAAR_RE.test(form.idNumber.trim())) e.idNumber = t('form.errors.aadhaar')
+    for (const k of ['company', 'hostName', 'roomNumber']) if (!form[k].trim()) e[k] = t('form.errors.required')
+    const people = Number(form.companions)
+    if (String(form.companions).trim() === '' || !Number.isInteger(people) || people < 0 || people > 20) e.companions = t('form.errors.companions')
+    if (!form.idType) e.idType = t('form.errors.required')
+    // Editing keeps the stored ID number (shown masked) unless a new one is typed.
+    if (!form.idNumber.trim() && !(editing && visitor.idNumber)) e.idNumber = t('form.errors.required')
+    else if (form.idType === 'aadhaar' && form.idNumber.trim() && !AADHAAR_RE.test(form.idNumber.trim())) e.idNumber = t('form.errors.aadhaar')
+    // The ID itself: a new scan, or the one already on file for this visit.
+    if (!scans.front && !onFile('front')) e.front = t('form.errors.scan', { side: t('docs.front') })
+    if (TWO_SIDED.includes(form.idType) && !scans.back && !onFile('back')) e.back = t('form.errors.scan', { side: t('docs.back') })
     if (form.when === 'later' && !form.expectedAt) e.expectedAt = t('form.errors.expectedAt')
     setErrors(e)
     return !Object.keys(e).length
@@ -159,15 +171,15 @@ export default function VisitorModal({ visitor, onClose, onSaved }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <Field label={t('form.purpose')} value={form.purpose} onChange={set('purpose')}
             options={PURPOSES.map((p) => ({ value: p, label: t(`purposes.${p}`) }))} />
-          <Field label={t('form.company')} value={form.company} onChange={set('company')} maxLength={80} />
-          <Field label={t('form.hostName')} placeholder={t('form.hostPlaceholder')} value={form.hostName} onChange={set('hostName')} maxLength={80} />
+          <Field label={t('form.company')} required name="company" value={form.company} onChange={set('company')} error={errors.company} maxLength={80} />
+          <Field label={t('form.hostName')} required name="hostName" placeholder={t('form.hostPlaceholder')} value={form.hostName} onChange={set('hostName')} error={errors.hostName} maxLength={80} />
           <div className="grid grid-cols-2 gap-3.5">
-            <Field label={t('form.roomNumber')} value={form.roomNumber} onChange={set('roomNumber')} maxLength={10} />
-            <Field label={t('form.companions')} type="number" min={0} max={20} inputMode="numeric" value={form.companions} onChange={set('companions')} />
+            <Field label={t('form.roomNumber')} required name="roomNumber" value={form.roomNumber} onChange={set('roomNumber')} error={errors.roomNumber} maxLength={10} />
+            <Field label={t('form.companions')} required name="companions" type="number" min={0} max={20} inputMode="numeric" value={form.companions} onChange={set('companions')} error={errors.companions} />
           </div>
-          <Field label={t('form.idType')} value={form.idType} onChange={set('idType')}
-            options={[{ value: '', label: t('form.none') }, ...ID_TYPES.map((p) => ({ value: p, label: t(`idTypes.${p}`) }))]} />
-          <Field label={form.idType === 'aadhaar' ? t('form.aadhaarNumber') : t('form.idNumber')} name="idNumber"
+          <Field label={t('form.idType')} required name="idType" value={form.idType} onChange={set('idType')} error={errors.idType}
+            options={[...(form.idType ? [] : [{ value: '', label: t('form.selectId') }]), ...ID_TYPES.map((p) => ({ value: p, label: t(`idTypes.${p}`) }))]} />
+          <Field label={form.idType === 'aadhaar' ? t('form.aadhaarNumber') : t('form.idNumber')} name="idNumber" required
             value={form.idNumber} onChange={setIdNumber} error={errors.idNumber}
             maxLength={form.idType === 'aadhaar' ? 12 : 30} inputMode={form.idType === 'aadhaar' ? 'numeric' : undefined}
             disabled={!form.idType} autoComplete="off"
@@ -182,10 +194,11 @@ export default function VisitorModal({ visitor, onClose, onSaved }) {
             {['front', 'back'].map((side) => (
               <div key={side}>
                 <UploadZone
-                  label={t('docs.side', { doc: form.idType ? t(`idTypes.${form.idType}`) : t('form.idType'), side: t(`docs.${side}`) })}
+                  label={`${t('docs.side', { doc: form.idType ? t(`idTypes.${form.idType}`) : t('form.idType'), side: t(`docs.${side}`) })}${side === 'front' || TWO_SIDED.includes(form.idType) ? ' *' : ''}`}
                   file={scans[side]}
-                  onPick={(f) => setScans((s) => ({ ...s, [side]: f }))}
+                  onPick={(f) => { setScans((s) => ({ ...s, [side]: f })); setErrors((e) => ({ ...e, [side]: undefined })) }}
                 />
+                {errors[side] && <p role="alert" className="m-0 mt-1 text-xs text-danger-text">{errors[side]}</p>}
                 {editing && onFile(side) && !scans[side] && (
                   <p className="m-0 mt-1 text-xs text-success-text">{t('docs.onFile')}</p>
                 )}

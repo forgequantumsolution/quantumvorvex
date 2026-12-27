@@ -9,6 +9,11 @@ import {
   deleteRequest,
   getSchedules,
   createSchedule,
+  updateSchedule,
+  deleteSchedule,
+  completeSchedule,
+  ticketFromSchedule,
+  getMeta,
   getPublicRoom,
   createGuestRequest,
 } from '../controllers/maintenanceController.js'
@@ -23,7 +28,12 @@ router.use(verifyToken, requirePermission('maintenance'))
 
 // Preventive-maintenance schedule (static paths before /:id)
 router.get('/schedule',  getSchedules)
-router.post('/schedule', createSchedule)
+router.post('/schedule', validate(schemas.createMaintenanceSchedule), createSchedule)
+router.put('/schedule/:id',    validate(schemas.updateMaintenanceSchedule), updateSchedule)
+router.delete('/schedule/:id', deleteSchedule)
+router.post('/schedule/:id/done',   validate(schemas.completeMaintenanceSchedule), completeSchedule)
+router.post('/schedule/:id/ticket', ticketFromSchedule)
+router.get('/meta', getMeta)
 
 router.get('/',           getRequests)
 router.post('/',          validate(schemas.createMaintenanceRequest), createRequest)

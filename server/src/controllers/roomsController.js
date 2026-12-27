@@ -242,7 +242,7 @@ export const updateRoom = async (req, res) => {
     // an unresolved ticket so we don't stack duplicates on repeated saves.
     if (status === 'maintenance') {
       const openTicket = await prisma.maintenanceRequest.findFirst({
-        where: { roomId: id, status: { not: 'Resolved' } },
+        where: { roomId: id, blocksRoom: true, status: { not: 'Resolved' } },
       })
       if (!openTicket) {
         const ticketNo = await generateTicketNo()
@@ -256,6 +256,7 @@ export const updateRoom = async (req, res) => {
             priority: 'Medium',
             reportedBy: 'Front Desk',
             status: 'Open',
+            blocksRoom: true,
           },
         })
       }

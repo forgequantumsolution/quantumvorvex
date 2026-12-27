@@ -16,7 +16,8 @@
     "booking": "Booking",
     "plannedStay": "Planned stay",
     "reason": "Reason",
-    "cancelled": "Cancelled"
+    "cancelled": "Cancelled",
+    "money": "Refund"
   },
   "value": "{{amount}} value",
   "deleteOne": "Delete cancellation",
@@ -31,7 +32,9 @@
     "cancelled": "Booking {{no}} cancelled",
     "cancelFailed": "Cancellation failed",
     "deleted": "Booking {{no}} deleted",
-    "deleteFailed": "Could not delete booking"
+    "deleteFailed": "Could not delete booking",
+    "refundPaid": "Refund of {{amount}} recorded for {{no}}",
+    "refundFailed": "Could not record the refund"
   },
   "delete": {
     "title": "Delete Cancellation",
@@ -47,7 +50,28 @@
     "stay": "Stay",
     "outstanding": "Outstanding",
     "reason": "Reason for cancellation",
-    "warning": "This frees the room and moves the booking to the Cancellations list. This can’t be undone."
+    "warning": "This frees the room and moves the booking to the Cancellations list. This can’t be undone.",
+    "bookingValue": "Booking value",
+    "paidSoFar": "Paid so far",
+    "details": "Details",
+    "detailsPlaceholder": "Write what happened, in your own words",
+    "errNote": "Write the reason when you choose Other",
+    "refund": "Money paid by the guest",
+    "nothingPaid": "No money was taken on this booking, so there is nothing to refund.",
+    "refundKinds": {
+      "none": "No refund",
+      "full": "Full refund",
+      "partial": "Part refund"
+    },
+    "refundAmount": "Amount to refund (₹)",
+    "refundAmountHint": "Less than the {{max}} paid. The rest is kept as the cancellation charge.",
+    "errPartial": "Enter an amount more than 0 and less than {{max}}",
+    "paidNow": "Refund paid now",
+    "payLater": "Pay refund later",
+    "refundMethod": "Refunded by",
+    "refundToGuest": "Refund to the guest",
+    "refundLater": "Refund to pay later",
+    "kept": "Kept as cancellation charge"
   },
   "reasons": {
     "changedPlans": "Guest changed travel plans",
@@ -60,5 +84,19 @@
   "filter": {
     "lostOnly": "Value lost, largest first",
     "showAll": "Show all"
+  },
+  "by": "by {{name}}",
+  "payRefund": "Pay refund",
+  "money": {
+    "nothingPaid": "Nothing was paid",
+    "refunded": "Refunded {{amount}}",
+    "due": "Refund to pay {{amount}}",
+    "kept": "Kept {{amount}}",
+    "noRefund": "No refund"
+  },
+  "refundModal": {
+    "title": "Pay refund",
+    "confirm": "Record {{amount}} refunded",
+    "footnote": "This records the refund as paid. Hand over the money or transfer it yourself; the app doesn't send money."
   }
 }

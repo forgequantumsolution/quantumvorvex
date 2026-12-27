@@ -22,6 +22,10 @@ export function normalizeBooking(b) {
     overdueDays: b.invoices?.[0]
       ? Math.max(1, Math.floor((Date.now() - new Date(b.invoices[0].createdAt)) / 86400000))
       : 0,
+    // Nights/months spent in rooms the guest has since moved out of, and what
+    // they cost — fixed, so previews re-price only the rest of the stay.
+    lockedUnits: (b.roomChanges || []).reduce((n, c) => n + c.units, 0),
+    lockedCharge: (b.roomChanges || []).reduce((n, c) => n + c.charge, 0),
     balanceDue: b.balance != null ? b.balance : Math.max(0, (b.amount || 0) - (b.advance || 0)),
     guests: (b.adults || 0) + (b.children || 0) || b.guests || 1,
   }

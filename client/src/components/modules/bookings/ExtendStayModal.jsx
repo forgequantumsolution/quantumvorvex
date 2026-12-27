@@ -78,7 +78,8 @@ export default function ExtendStayModal({ isOpen, onClose, onConfirm, submitting
       ? (Number(booking.months) || 1) + (Number(addMonths) || 0)
       : nights(booking.fromDate, newToDate)
     // Room rate is GST-inclusive: the total is the gross (+ extras), GST sits inside it.
-    const subtotal = rate * units
+    // After a room change, time in the earlier rooms keeps their rates.
+    const subtotal = (booking.lockedCharge || 0) + rate * Math.max(0, units - (booking.lockedUnits || 0))
     const gross = Math.max(0, subtotal - (Number(booking.discount) || 0))
     const total = gross + (Number(booking.extraCharges) || 0)
     const additional = total - (Number(booking.amount) || 0)

@@ -378,6 +378,11 @@ model Booking {
   extraCharges    Float     @default(0)
   amount          Float // grand total
   advance         Float     @default(0)
+  // How the advance taken with the booking was paid (cash | upi | card |
+  // bank_transfer | cheque) and its UPI / card / cheque reference. NULL = not
+  // said (treated as cash). Logged as a Payment at check-in, once there is a guest.
+  advanceMethod    String?
+  advanceReference String?
   balance         Float     @default(0)
   paymentStatus   String    @default("unpaid") // unpaid | partial | paid
   // Refundable security deposit (PG). Held, not revenue: kept out of amount/balance.
@@ -405,6 +410,16 @@ model Booking {
   checkedOutAt    DateTime?
   cancelledAt     DateTime?
   cancelReason    String?
+  // Cancellation record: the details typed with the reason, who cancelled, and
+  // the money decision — of what the guest had paid (advance + deposit),
+  // cancelCharge is kept and the rest is refunded: refundAmount once paid out
+  // (with refundMethod / refundReference), refundDue while still owed to them.
+  cancelNote      String?
+  cancelledBy     String?
+  cancelCharge    Float     @default(0)
+  refundDue       Float     @default(0)
+  refundMethod    String?
+  refundReference String?
 
   selfCheckinToken    String?
   selfCheckinComplete Boolean           @default(false)
@@ -412,6 +427,8 @@ model Booking {
   property            Property          @relation(fields: [propertyId], references: [id])
   documents           BookingDocument[]
   foodCustomers       FoodCustomer[]
+  roomChanges         BookingRoomChange[]
+  paymentNotes        BookingPaymentNote[]
   createdAt           DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
 
@@ -780,18 +797,28 @@ model MaintenanceRequest {
   propertyId  String
   property    Property          @relation(fields: [propertyId], references: [id])
   ticketNo    String
-  roomId      String
-  room        Room              @relation(fields: [roomId], references: [id])
-  category    String            @default("Other") // Plumbing | Electrical | HVAC | Furniture | Housekeeping | Other
+  roomId      String? // null when the issue is in a common area
+  room        Room?             @relation(fields: [roomId], references: [id])
+  area        String? // common area (Lobby, Lift, Water tank…) when there is no room
+  bedNo       Int? // PG bed the issue belongs to
+  blocksRoom  Boolean           @default(false) // room is out of service until this is resolved
+  category    String            @default("Other") // see MAINTENANCE_CATEGORIES in validate.js
   title       String
   issueType   String? // legacy alias for category
   description String?
   priority    String            @default("Medium") // Low | Medium | High | Urgent
   reportedBy  String            @default("Front Desk")
   assignedTo  String?
-  status      String            @default("Open") // Open | In Progress | Resolved
+  status      String            @default("Open") // Open | In Progress | On Hold | Resolved
   photoUrl    String?
   notes       MaintenanceNote[]
+  dueAt       DateTime? // fix-by time; set from the priority when not given
+  startedAt   DateTime? // first moved to In Progress
+  resolution  String? // what was done
+  cost        Float             @default(0) // parts + labour
+  vendor      String? // who was paid
+  expenseId   String? // cash-book entry created for the cost
+  scheduleId  String? // planned task this ticket was raised from
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
   resolvedAt  DateTime?
@@ -805,6 +832,7 @@ model MaintenanceNote {
   request   MaintenanceRequest @relation(fields: [requestId], references: [id])
   author    String
   content   String
+  kind      String             @default("note") // note (typed by staff) | event (status, assignment…)
   createdAt DateTime           @default(now())
 }
 
@@ -818,6 +846,8 @@ model MaintenanceSchedule {
   assignedTo String?
   lastDone   DateTime?
   nextDue    DateTime
+  notes      String?
+  active     Boolean   @default(true)
 
   @@index([propertyId])
 }
@@ -1207,4 +1237,49 @@ model GymPayment {
 
   @@index([propertyId, paidAt])
   @@index([membershipId])
+}
+
+// One move of a booking to another room or bed. The booking itself always points
+// at where the guest is now; each row keeps where they were, and — for a day or
+// fixed-term stay — what the time in that room came to (`units` nights or months
+// at `fromRate`), so the bill charges each room at its own rate. A PG tenancy is
+// billed by monthly invoices instead, so its rows carry units 0.
+model BookingRoomChange {
+  id             String   @id @default(cuid())
+  bookingId      String
+  booking        Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  fromRoomId     String
+  fromRoomNumber String
+  fromRoomType   String?
+  fromBedNo      Int?
+  fromRate       Float
+  toRoomId       String
+  toRoomNumber   String
+  toBedNo        Int?
+  toRate         Float
+  units          Float    @default(0)
+  charge         Float    @default(0)
+  reason         String?
+  changedBy      String?
+  changedAt      DateTime @default(now())
+
+  @@index([bookingId])
+}
+
+// A written record of a payment mistake on a booking (wrong amount or method,
+// a payment missed or entered twice…). It only documents the mistake for the
+// owner: no payment, total or report figure is changed by it, and notes are
+// never edited or deleted.
+model BookingPaymentNote {
+  id            String   @id @default(cuid())
+  bookingId     String
+  booking       Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  kind          String   @default("other") // wrong_amount | wrong_method | missed | duplicate | other
+  amount        Float?   // the amount the mistake is about, if any
+  note          String
+  createdById   String?
+  createdByName String?
+  createdAt     DateTime @default(now())
+
+  @@index([bookingId])
 }

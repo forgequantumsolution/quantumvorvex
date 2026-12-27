@@ -7,6 +7,9 @@ import {
   createBooking,
   createBookingGroup,
   getBedAvailability,
+  getRoomAvailability,
+  getRoomChangeOptions,
+  changeBookingRoom,
   getRentAccount,
   collectRent,
   refundBooking,
@@ -15,9 +18,12 @@ import {
   checkInBooking,
   checkOutBooking,
   cancelBooking,
+  payCancelRefund,
   noShowBooking,
   deleteBooking,
   uploadBookingDocuments,
+  reuseBookingDocuments,
+  addPaymentNote,
   getBookingInvoice,
   getNextInvoiceNo,
   lookupGuestByPhone,
@@ -39,6 +45,8 @@ router.get('/next-invoice-no', getNextInvoiceNo)
 router.get('/guest-lookup', lookupGuestByPhone)
 // Per-bed availability of a room let by bed (PG bed picker). Must precede /:id.
 router.get('/bed-availability', getBedAvailability)
+// Which rooms are free for a date range (room picker). Must precede /:id.
+router.get('/room-availability', getRoomAvailability)
 router.get('/:id',   getBooking)
 
 // Tax invoice (HTML, print-ready) generated from a completed booking
@@ -54,13 +62,24 @@ router.put('/:id', validate(schemas.updateBooking), updateBooking)
 
 // ID-document uploads (multipart) — Aadhaar front/back, PAN, etc.
 router.post('/:id/documents', uploadDocs.array('documents', 12), uploadBookingDocuments)
+// …or carry over ones already on file from the guest's earlier stays
+router.post('/:id/documents/reuse', validate(schemas.reuseDocuments), reuseBookingDocuments)
 
 // Lifecycle actions
 router.post('/:id/confirm',   confirmBooking)
 router.post('/:id/check-in',  validate(schemas.checkInBooking),  checkInBooking)
 router.post('/:id/check-out', validate(schemas.checkOutBooking), checkOutBooking)
 router.post('/:id/cancel',    validate(schemas.cancelBooking),   cancelBooking)
+// Pay out the refund promised at cancellation
+router.post('/:id/cancel-refund', validate(schemas.payCancelRefund), payCancelRefund)
 router.post('/:id/no-show',   noShowBooking)
+
+// Move the stay to another room or bed: what is free, then the move itself
+router.get('/:id/change-room',  getRoomChangeOptions)
+router.post('/:id/change-room', validate(schemas.changeRoom), changeBookingRoom)
+
+// A written record of a payment mistake on this booking (changes no figures)
+router.post('/:id/payment-notes', validate(schemas.paymentNote), addPaymentNote)
 
 // Monthly tenancy: rent account + collect a month's rent on the booking
 router.get('/:id/rent',           getRentAccount)

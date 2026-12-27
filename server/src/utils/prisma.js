@@ -34,6 +34,8 @@ export const PROPERTY_MODELS = new Set([
 const PARENT_SCOPED = {
   Document:           'guest',
   BookingDocument:    'booking',
+  BookingRoomChange:  'booking',
+  BookingPaymentNote: 'booking',
   MaintenanceNote:    'request',
   HousekeepingStatus: 'room',
   Reminder:           'guest',

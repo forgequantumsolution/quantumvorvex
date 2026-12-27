@@ -1,13 +1,14 @@
 import { useTranslation } from 'react-i18next'
 import { Field } from '../../ui-tw'
-import { digits } from './guardian'
+import { digits, GUARDIAN_DOC_LABELS } from './guardian'
 import UploadZone from './UploadZone'
 
 /**
  * Native (permanent) address + parent/guardian name, mobile and Aadhaar.
  * Renders grid children for a 2-col (phone) / 12-col (lg) grid.
  */
-export default function GuardianFields({ values, onChange, errors = {}, fieldName = (k) => k, onScan, scanPrefix = 'guardian', scanSuffix = '' }) {
+// `existingFor(label)` returns the scan already on file from an earlier stay, if any.
+export default function GuardianFields({ values, onChange, errors = {}, fieldName = (k) => k, onScan, scanPrefix = 'guardian', scanSuffix = '', existingFor, onDropExisting }) {
   const { t } = useTranslation('bookings')
   const set = (k, clean = (x) => x) => (e) => onChange(k, clean(e.target.value))
   return (
@@ -32,6 +33,8 @@ export default function GuardianFields({ values, onChange, errors = {}, fieldNam
               key={key}
               label={label}
               file={values[key]}
+              existing={existingFor?.(GUARDIAN_DOC_LABELS[side])}
+              onDropExisting={onDropExisting}
               onPick={(f) => onChange(key, f)}
               onScan={onScan && (() => onScan({
                 title: `${t('form.scanDoc', { doc: label })}${scanSuffix}`,

@@ -12,7 +12,7 @@ import { formatDate } from '../../../utils/format'
  * becomes their own booking (own dues, invoice, check-in/out) on save.
  */
 export default function PgOccupants({
-  beds, loading, occupants, onChange, errors, unit, defaultRate, idTypes, onScan,
+  beds, loading, occupants, onChange, errors, unit, defaultRate, idTypes, onScan, onPhoneComplete,
 }) {
   const { t } = useTranslation('bookings')
   const idTypeOptions = (idTypes || []).map((value) => ({ value, label: t(`idTypes.${value}`, { defaultValue: value }) }))
@@ -21,6 +21,16 @@ export default function PgOccupants({
   })
   const update = (key, patch) => onChange(occupants.map((o) => (o.key === key ? { ...o, ...patch } : o)))
   const remove = (key) => onChange(occupants.filter((o) => o.key !== key))
+  // A full number looks the tenant up (details + documents from earlier stays);
+  // changing it again forgets what was found for the old one.
+  const setPhone = (o, raw) => {
+    const phone = raw.replace(/\D/g, '').slice(0, 10)
+    if (phone === o.phone) return
+    update(o.key, { phone, returning: 0, onFile: [] })
+    if (phone.length === 10) onPhoneComplete?.(o.key, phone)
+  }
+  const onFileFor = (o) => (label) => (o.onFile || []).find((d) => d.docType === label)
+  const dropOnFile = (o) => (doc) => update(o.key, { onFile: o.onFile.filter((d) => d.id !== doc.id) })
   const toggleBed = (bed) => {
     const held = occupants.find((o) => o.bedNo === bed.bedNo)
     if (held) remove(held.key)
@@ -119,7 +129,8 @@ export default function PgOccupants({
                    error={errors[occField(o, 'name')]} />
             <Field className="col-span-2 sm:col-span-1 lg:col-span-4" label={t('common:phone')} name={occField(o, 'phone')} value={o.phone} required
                    inputMode="numeric" maxLength={10} placeholder={t('form.phonePlaceholder')}
-                   onChange={(e) => update(o.key, { phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                   onChange={(e) => setPhone(o, e.target.value)}
+                   hint={o.returning ? t('pg.returning', { count: (o.onFile || []).length }) : undefined}
                    error={errors[occField(o, 'phone')]} />
             <Field className="col-span-2 sm:col-span-1 lg:col-span-4" label={t('common:email')} name={occField(o, 'email')} type="email" value={o.email}
                    onChange={(e) => update(o.key, { email: e.target.value })} placeholder={t('common:optional')}
@@ -144,6 +155,8 @@ export default function PgOccupants({
                   key={side}
                   label={sideLabel(o, side)}
                   file={o[side]}
+                  existing={onFileFor(o)(`${o.idType} — ${side === 'front' ? 'Front' : 'Back'}`)}
+                  onDropExisting={dropOnFile(o)}
                   onPick={(f) => update(o.key, { [side]: f })}
                   onScan={() => onScan({
                     title: `${t('form.scanDoc', { doc: sideLabel(o, side) })} (${t('bedN', { bed: bedLabel(o.bedNo) })})`,
@@ -158,6 +171,7 @@ export default function PgOccupants({
             <GuardianFields values={o} errors={errors} fieldName={(k) => occField(o, k)} onScan={onScan}
                             scanPrefix={`bed-${bedLabel(o.bedNo).toLowerCase()}-guardian`}
                             scanSuffix={` (${t('bedN', { bed: bedLabel(o.bedNo) })})`}
+                            existingFor={onFileFor(o)} onDropExisting={dropOnFile(o)}
                             onChange={(k, val) => update(o.key, { [k]: val })} />
           </div>
         </div>

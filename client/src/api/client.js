@@ -177,18 +177,29 @@ export const bookingsApi = {
   createGroup: (data)  => api.post('/bookings/group', data),
   // PG: per-bed free/held status of a room over [from, to) (ISO strings).
   bedAvailability: (params) => api.get('/bookings/bed-availability', { params }),
+  // Every room's availability for a date range: { rooms: { [id]: { free, wholeFree, freeBeds, heldBy } } }.
+  roomAvailability: (params) => api.get('/bookings/room-availability', { params }),
   // Monthly tenancy: rent account (months billed, due, credit) and collect rent.
   rentAccount: (id)    => api.get(`/bookings/${id}/rent`),
   collectRent: (id, data) => api.post(`/bookings/${id}/collect-rent`, data),
   // After move-out: dues from the deposit, the rest recorded as refunded.
   refund:      (id, data) => api.post(`/bookings/${id}/refund`, data),
+  // Move the stay to another room or bed: what is free, then the move.
+  // Record a payment mistake on the booking: { kind, amount?, note }. Changes no figures.
+  addPaymentNote: (id, data) => api.post(`/bookings/${id}/payment-notes`, data),
+  changeRoomOptions: (id) => api.get(`/bookings/${id}/change-room`),
+  changeRoom: (id, data) => api.post(`/bookings/${id}/change-room`, data),
   update:   (id, data) => api.put(`/bookings/${id}`, data),
   confirm:  (id)       => api.post(`/bookings/${id}/confirm`),
   checkIn:  (id, data) => api.post(`/bookings/${id}/check-in`, data || {}),
   checkOut: (id, data) => api.post(`/bookings/${id}/check-out`, data || {}),
   cancel:   (id, data) => api.post(`/bookings/${id}/cancel`, data || {}),
+  // Pay out the refund promised at cancellation: { method, reference }.
+  payCancelRefund: (id, data) => api.post(`/bookings/${id}/cancel-refund`, data || {}),
   noShow:   (id)       => api.post(`/bookings/${id}/no-show`),
   remove:   (id)       => api.delete(`/bookings/${id}`),
+  // Attach documents already on file (from the guest's earlier stays): [{ kind, id }].
+  reuseDocuments: (id, documents) => api.post(`/bookings/${id}/documents/reuse`, { documents }),
   uploadDocuments: (id, form) => api.post(`/bookings/${id}/documents`, form, { headers: { 'Content-Type': 'multipart/form-data' } }),
   // Tax invoice for a completed booking. Returns invoice HTML (responseType blob);
   // pass { format: 'json' } for the structured data instead.
@@ -341,6 +352,11 @@ export const maintenanceApi = {
   remove:    (id)       => api.delete(`/maintenance/${id}`),
   schedules:      ()     => api.get('/maintenance/schedule'),
   createSchedule: (data) => api.post('/maintenance/schedule', data),
+  updateSchedule: (id, data) => api.put(`/maintenance/schedule/${id}`, data),
+  removeSchedule: (id)       => api.delete(`/maintenance/schedule/${id}`),
+  scheduleDone:   (id, data) => api.post(`/maintenance/schedule/${id}/done`, data),   // { doneOn? } → next due moves on
+  scheduleTicket: (id)       => api.post(`/maintenance/schedule/${id}/ticket`),       // raise a ticket for the task
+  meta:           ()         => api.get('/maintenance/meta'),                         // { assignees, expenseCategories }
   // Public guest QR flow (no auth header needed, but harmless if present)
   getPublicRoom: (token) => api.get('/maintenance/public/room', { params: { t: token } }),
   createPublic:  (data)  => api.post('/maintenance/public', data),

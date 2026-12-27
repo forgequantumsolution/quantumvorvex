@@ -111,8 +111,12 @@
       "phone": "Enter a valid mobile number",
       "email": "Enter a valid email",
       "expectedAt": "Choose when they are expected",
-      "aadhaar": "Aadhaar must be 12 digits"
+      "aadhaar": "Aadhaar must be 12 digits",
+      "required": "This field is required",
+      "companions": "Enter how many people are with them (0 to 20)",
+      "scan": "Upload the {{side}} of the ID"
     },
+    "selectId": "Select an ID proof",
     "aadhaarNumber": "Aadhaar number",
     "aadhaarPlaceholder": "12-digit Aadhaar"
   },

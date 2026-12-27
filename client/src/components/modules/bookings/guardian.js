@@ -8,6 +8,9 @@ export const EMPTY_GUARDIAN = {
   guardianFront: null, guardianBack: null,   // Aadhaar scans (File), uploaded after save
 }
 
+/** Labels the guardian's Aadhaar scans are stored under, by side. */
+export const GUARDIAN_DOC_LABELS = { front: 'Guardian Aadhaar — Front', back: 'Guardian Aadhaar — Back' }
+
 /** [label, file] pairs for the guardian's Aadhaar scans, as stored on the booking. */
 export const guardianDocs = (v) => [
   ['Guardian Aadhaar — Front', v.guardianFront],

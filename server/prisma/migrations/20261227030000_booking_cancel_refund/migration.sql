@@ -1,0 +1,7 @@
+-- AlterTable
+ALTER TABLE "Booking" ADD COLUMN "cancelNote" TEXT,
+ADD COLUMN "cancelledBy" TEXT,
+ADD COLUMN "cancelCharge" DOUBLE PRECISION NOT NULL DEFAULT 0,
+ADD COLUMN "refundDue" DOUBLE PRECISION NOT NULL DEFAULT 0,
+ADD COLUMN "refundMethod" TEXT,
+ADD COLUMN "refundReference" TEXT;

@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import { LuFileText,
+import { LuFileText, LuArrowLeftRight, LuFilePen,
   LuTrash2, LuPencil, LuDownload, LuCalendarPlus, LuX, LuCheck, LuReceipt, LuLogOut, LuUndo2, LuArrowRight, LuMoon,
 } from 'react-icons/lu'
 import { StatusBadge, Button, EmptyState, ActionMenu, DataTable, waMenuItem } from '../../ui-tw'
@@ -186,6 +186,12 @@ function Actions({ b, busy, h, stretch = false }) {
     // A tenancy has no end date to extend — it runs until move-out.
     h.onExtend && !b.tenancy && ['Confirmed', 'CheckedIn'].includes(b.status) &&
       { label: t('actions.extend'), icon: <LuCalendarPlus size={14} />, onClick: () => h.onExtend(b) },
+    // To another room or bed, before arrival or mid-stay.
+    h.onMove && ['Pending', 'Confirmed', 'CheckedIn'].includes(b.status) &&
+      { label: t('actions.changeRoom'), icon: <LuArrowLeftRight size={14} />, onClick: () => h.onMove(b) },
+    // Write down a payment mistake (a record only), during the stay or after check-out.
+    h.onPayNote && ['CheckedIn', 'CheckedOut'].includes(b.status) &&
+      { label: b.paymentNotes?.length ? t('actions.payNoteCount', { count: b.paymentNotes.length }) : t('actions.payNote'), icon: <LuFilePen size={14} />, onClick: () => h.onPayNote(b) },
     // A tenancy's invoice lists each rent month billed (once it has been billed).
     h.onInvoice && (b.tenancy ? ['CheckedIn', 'CheckedOut'] : ['Confirmed', 'CheckedIn', 'CheckedOut']).includes(b.status) &&
       { label: t('actions.invoice'), icon: <LuDownload size={14} />, onClick: () => h.onInvoice(b) },
@@ -418,10 +424,10 @@ function CardSkeletons({ count }) {
  */
 export default function BookingsTable({
   bookings, loading, busyId, view = 'table',
-  onConfirm, onCheckIn, onCheckOut, onCancel, onExtend, onInvoice, onEdit, onDocuments, onDelete, onRent, onRefund, onWhatsApp, emptyMessage,
+  onConfirm, onCheckIn, onCheckOut, onCancel, onExtend, onMove, onPayNote, onInvoice, onEdit, onDocuments, onDelete, onRent, onRefund, onWhatsApp, emptyMessage,
 }) {
   const { t } = useTranslation('bookings')
-  const h = { onConfirm, onCheckIn, onCheckOut, onCancel, onExtend, onInvoice, onEdit, onDocuments, onDelete, onRent, onRefund, onWhatsApp }
+  const h = { onConfirm, onCheckIn, onCheckOut, onCancel, onExtend, onMove, onPayNote, onInvoice, onEdit, onDocuments, onDelete, onRent, onRefund, onWhatsApp }
   const asCards = view === 'cards'
 
   // Desktop table columns (headers in bookings:table.columns; actions has none).

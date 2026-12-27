@@ -83,7 +83,7 @@ export default function Today() {
     .sort((a, b) => (dayStart(a.checkOut) || 0) - (dayStart(b.checkOut) || 0))
 
   const overdueCheckouts = inHouse.filter(g => isPast(g.checkOut))
-  const openTickets = tickets.filter(tk => ['pending', 'in_progress'].includes(String(tk.status).toLowerCase()))
+  const openTickets = tickets.filter(tk => String(tk.status).toLowerCase() !== 'resolved')
   const cancellations = bookings.filter(b => String(b.status).toLowerCase() === 'cancelled')
 
   const kpis = [
@@ -177,7 +177,7 @@ export default function Today() {
                 />
                 <span className="flex-1 min-w-0">
                   <span className="block text-[13px] font-semibold text-ink truncate">{tk.title}</span>
-                  <span className="block t-label">{t('roomNo', { number: tk.roomNumber })} · {t(`priority.${String(tk.priority).toLowerCase()}`, { defaultValue: tk.priority })}</span>
+                  <span className="block t-label">{tk.room?.number ? t('roomNo', { number: tk.room.number }) : (tk.area || '')} · {t(`priority.${String(tk.priority).toLowerCase()}`, { defaultValue: tk.priority })}</span>
                 </span>
                 <LuArrowRight size={13} className="text-ink3 shrink-0" />
               </button>
