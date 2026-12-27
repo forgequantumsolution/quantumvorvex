@@ -1,7 +1,7 @@
 /** PG occupant-card helpers shared by PgOccupants and BookingForm. */
 import { bedLabel } from '../../../utils/beds'
 import i18n from '../../../i18n'
-import { EMPTY_GUARDIAN, guardianErrors } from './guardian'
+import { EMPTY_GUARDIAN, GUARDIAN_DOC_LABELS, guardianDocs, guardianErrors } from './guardian'
 
 let occKey = 0
 
@@ -16,7 +16,20 @@ export const newOccupant = (bedNo, rate) => ({
   rate: rate ? String(rate) : '', rateAuto: true,
   advance: '', deposit: '',
   front: null, back: null,
+  // Returning tenant (found by phone): bookings on the number, and their
+  // documents on file from earlier stays ({ id, kind, docType, url, uploadedAt }).
+  returning: 0, onFile: [],
 })
+
+// The on-file documents that go onto this occupant's new booking: their ID and
+// guardian scans, except where a fresh file was added for the same slot.
+export const occupantCarry = (o) => {
+  const fresh = new Set([
+    o.front && `${o.idType} — Front`, o.back && `${o.idType} — Back`, ...guardianDocs(o).map(([label]) => label),
+  ].filter(Boolean))
+  const slots = [`${o.idType} — Front`, `${o.idType} — Back`, ...Object.values(GUARDIAN_DOC_LABELS)]
+  return (o.onFile || []).filter((d) => slots.includes(d.docType) && !fresh.has(d.docType))
+}
 
 // Form-field names, so a failed submit can scroll to the first bad field.
 export const occField = (o, k) => `occ-${o.key}-${k}`

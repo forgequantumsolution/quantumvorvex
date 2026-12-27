@@ -187,6 +187,45 @@ export const buildInvoiceData = (booking, hotel = {}) => {
       })
     : null
 
+  // A stay that changed rooms: one line per room, each at its own rate. The
+  // discount and any extra charges are spread across them by room charge, so the
+  // lines still add up to the invoice total.
+  const moved = rent.length ? [] : (booking.roomChanges || []).filter((c) => c.units > 0)
+  const movedLines = moved.length ? (() => {
+    const daily = booking.stayType !== 'monthly'
+    const span = (units) => units * (daily ? 1 : 30) * 86400000
+    const bedTag = (n) => (n ? ` · Bed ${n <= 26 ? String.fromCharCode(64 + n) : n}` : '')
+    let at = new Date(booking.fromDate).getTime()
+    const segs = moved.map((c) => {
+      const seg = {
+        service: `${c.fromRoomType || 'Room'} · Room ${c.fromRoomNumber}${bedTag(c.fromBedNo)}`.toUpperCase(),
+        checkIn: fmtDate(new Date(at)), checkOut: fmtDate(new Date(at + span(c.units))),
+        units: c.units, charge: c.charge,
+      }
+      at += span(c.units)
+      return seg
+    })
+    const used = moved.reduce((n, c) => n + c.units, 0)
+    const left = Math.max(0, +((booking.nights || booking.months || 1) - used).toFixed(2))
+    if (left > 0) {
+      segs.push({
+        service: `${booking.room?.type?.name || 'Room'} · Room ${booking.room?.number || ''}${bedTag(booking.bedNo)}`.toUpperCase(),
+        checkIn: fmtDate(new Date(at)), checkOut: fmtDate(booking.toDate || booking.checkedOutAt),
+        units: left, charge: +((booking.roomRate || 0) * left).toFixed(2),
+      })
+    }
+    const sum = segs.reduce((n, x) => n + x.charge, 0)
+    if (!(sum > 0)) return null
+    let totalLeft = total, taxLeft = taxAmount
+    return segs.map((x, i) => {
+      const last = i === segs.length - 1
+      const lineTotal = last ? +totalLeft.toFixed(2) : +(total * x.charge / sum).toFixed(2)
+      const lineTax   = last ? +taxLeft.toFixed(2)   : +(taxAmount * x.charge / sum).toFixed(2)
+      totalLeft -= lineTotal; taxLeft -= lineTax
+      return { service: x.service, sac, checkIn: x.checkIn, checkOut: x.checkOut, nights: x.units, taxAmount: lineTax, taxRate, total: lineTotal }
+    })
+  })() : null
+
   return {
     invoiceNo: booking.invoiceNo || booking.bookingNo,
     tenancy: rent.length > 0,
@@ -233,7 +272,7 @@ export const buildInvoiceData = (booking, hotel = {}) => {
       guests: (booking.adults || 0) + (booking.children || 0) || 1,
     },
     // A PG bed is billed as that bed, e.g. "SUITE · BED B".
-    lines: lines || [{
+    lines: lines || movedLines || [{
       service,
       sac,
       checkIn: fmtDate(booking.fromDate),

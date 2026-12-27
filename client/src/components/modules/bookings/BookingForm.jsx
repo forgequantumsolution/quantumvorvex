@@ -9,9 +9,9 @@ import PhoneFields from './PhoneFields'
 import NameFields from './NameFields'
 import UploadZone from './UploadZone'
 import PgOccupants from './PgOccupants'
-import { occupantErrors, occField } from './occupants'
+import { occupantErrors, occField, occupantCarry } from './occupants'
 import GuardianFields from './GuardianFields'
-import { EMPTY_GUARDIAN, GUARDIAN_KEYS, guardianDocs, guardianErrors, guardianPayload } from './guardian'
+import { EMPTY_GUARDIAN, GUARDIAN_KEYS, GUARDIAN_DOC_LABELS, guardianDocs, guardianErrors, guardianPayload } from './guardian'
 import MealPlanFields from './MealPlanFields'
 import { EMPTY_MEAL, mealPayload } from './meal'
 import { bedFillLabel, bedLabel, bedOccupancy, hasBedStays, isBedRoom, rentFirstMonthNote, rentMonthsAtMoveIn } from '../../../utils/beds'
@@ -31,10 +31,18 @@ const EMPTY = {
   roomId: '', stayType: 'daily',
   fromDate: TODAY, toDate: '', months: 1,
   roomRate: '', discount: 0, taxRate: 12, extraCharges: 0, advance: 0,
+  advanceMethod: 'cash', advanceReference: '',
   source: 'walk_in', specialRequests: '', notes: '',
   invoiceNo: '',
 }
 
+// How an advance can be paid; labels come from bookings:methods.<value>.
+const PAY_METHODS = ['cash', 'upi', 'card', 'bank_transfer', 'cheque']
+// Sent with the booking only when money was taken (a reference only when not cash).
+const advancePayment = (values, advance) => (advance > 0 ? {
+  advanceMethod: values.advanceMethod,
+  advanceReference: values.advanceMethod === 'cash' ? undefined : values.advanceReference.trim() || undefined,
+} : {})
 // Source values go to the server; labels come from bookings:sources.<value>.
 const SOURCE_VALUES = ['walk_in', 'phone', 'website', 'ota', 'referral', 'corporate']
 // ID type values are stored as-is (and name the uploaded scans); only the chip
@@ -185,6 +193,53 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
   // the two that start on a default) are touched — anything typed is left alone,
   // and "Clear" empties the panel if this turns out to be someone else.
   const [lookup, setLookup] = useState(null)   // { state, visits?, lastStay? }
+  // Their documents on file from earlier stays ({ id, kind, docType, url,
+  // uploadedAt }). They fill the upload tiles and are copied onto the new booking
+  // on save; ✕ on one takes it off this list.
+  const [onFile, setOnFile] = useState([])
+  const existingFor = (label) => onFile.find((d) => d.docType === label)
+  const dropOnFile = (doc) => setOnFile((list) => list.filter((d) => d.id !== doc.id))
+  // "Aadhaar — Front" style labels belong to an upload tile; anything else on
+  // file (rent agreement, police form…) is listed under the tiles.
+  const hasTile = (d) => {
+    const m = /^(.+) — (Front|Back)$/.exec(d.docType)
+    return !!m && (ID_TYPES.includes(m[1]) || Object.values(GUARDIAN_DOC_LABELS).includes(d.docType))
+  }
+  // What is carried onto the new booking: documents whose tile is showing and
+  // has no fresh file, plus the untiled ones still listed.
+  const carriedDocs = () => {
+    const fresh = new Set([
+      ...values.idTypes.flatMap((type) => [idDocs[type]?.front && `${type} — Front`, idDocs[type]?.back && `${type} — Back`]),
+      ...guardianDocs(values).map(([label]) => label),
+    ].filter(Boolean))
+    const showing = new Set([
+      ...values.idTypes.flatMap((type) => [`${type} — Front`, `${type} — Back`]),
+      ...Object.values(GUARDIAN_DOC_LABELS),
+    ])
+    return onFile.filter((d) => (hasTile(d) ? showing.has(d.docType) && !fresh.has(d.docType) : true))
+  }
+
+  // PG: the same lookup for one occupant card, by its phone number.
+  const lookupOccupant = (key, phone) => {
+    bookingsApi.lookupGuest(phone)
+      .then(({ data }) => {
+        if (!data.found) return
+        const g = data.guest
+        const blank = (cur) => !String(cur ?? '').trim()
+        const idType = (g.idType || '').split(',').map((x) => x.trim()).find((x) => ID_TYPES.includes(x))
+        setOccupants((list) => list.map((o) => (o.key !== key || o.phone !== phone ? o : {
+          ...o,
+          name:     blank(o.name)  ? splitNames(g.guestName)[0] || '' : o.name,
+          email:    blank(o.email) ? g.guestEmail || '' : o.email,
+          idType:   idType && blank(o.idNumber) ? idType : o.idType,
+          idNumber: blank(o.idNumber) ? g.idNumber || '' : o.idNumber,
+          ...Object.fromEntries(GUARDIAN_KEYS.map((k) => [k, blank(o[k]) ? g[k] || '' : o[k]])),
+          returning: data.visits || 1,
+          onFile: data.documents || [],
+        })))
+      })
+      .catch(() => {})
+  }
 
   const primaryPhone = values.guestPhones[0] || ''
 
@@ -211,7 +266,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
   }
 
   useEffect(() => {
-    if (primaryPhone.length !== 10) { setLookup(null); return }
+    if (primaryPhone.length !== 10) { setLookup(null); setOnFile([]); return }
     let cancelled = false
     setLookup({ state: 'searching' })
     // Debounced so correcting a digit doesn't fire a request per keystroke.
@@ -219,8 +274,9 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
       bookingsApi.lookupGuest(primaryPhone)
         .then(({ data }) => {
           if (cancelled) return
-          if (!data.found) { setLookup({ state: 'none' }); return }
+          if (!data.found) { setLookup({ state: 'none' }); setOnFile([]); return }
           setLookup({ state: 'found', visits: data.visits, lastStay: data.lastStay })
+          setOnFile(data.documents || [])
           applyGuest(data.guest)
         })
         .catch(() => { if (!cancelled) setLookup(null) })
@@ -237,6 +293,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
       ...EMPTY_GUARDIAN,
       guestPhones: [v.guestPhones[0] || ''],
     }))
+    setOnFile([])
     setLookup({ state: 'cleared' })
   }
 
@@ -346,6 +403,31 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [values.roomId, pgRoom, rangeKey])
 
+  // ── Which rooms are free for the dates entered ──
+  // A room is offered by its availability for these dates, not by who is in it
+  // today: one occupied now but vacated before the stay starts can be booked
+  // ahead. Before a check-out date is typed, a one-night stay is assumed.
+  const availRange = range || (values.fromDate && !isNaN(new Date(values.fromDate))
+    ? { from: new Date(values.fromDate).toISOString(), to: new Date(new Date(values.fromDate).getTime() + DAY_MS).toISOString() }
+    : null)
+  const availKey = availRange ? `${availRange.from}|${availRange.to || 'open'}` : ''
+  const [roomAvail, setRoomAvail] = useState(null)   // { [roomId]: { free, wholeFree, freeBeds, heldBy } }
+  useEffect(() => {
+    if (!availRange) { setRoomAvail(null); return }
+    let cancelled = false
+    bookingsApi.roomAvailability(availRange)
+      .then(({ data }) => { if (!cancelled) setRoomAvail(data.rooms || null) })
+      .catch(() => { if (!cancelled) setRoomAvail(null) })
+    return () => { cancelled = true }
+    // availRange is rebuilt each render; availKey is its stable identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availKey])
+  // Maintenance and a hand-set "reserved" always block; otherwise the dates decide
+  // (falling back to today's status until availability has loaded).
+  const canBook = (r) => r.status !== 'maintenance' && r.status !== 'reserved'
+    && (roomAvail?.[r.id] ? roomAvail[r.id].free : isBookable(r))
+  const roomClash = !!selectedRoom && !!roomAvail?.[selectedRoom.id] && !roomAvail[selectedRoom.id].free
+
   // Unknown until the dates are in — don't block whole-room before then (the
   // server re-checks every bed on save anyway).
   const allBedsFree = !bedAvail.beds || bedAvail.beds.every((b) => b.free)
@@ -395,6 +477,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
       if (!values.roomRate || Number(values.roomRate) <= 0) e.roomRate = t('form.err.rate')
     }
     if (!values.roomId) e.roomId = t('form.err.room')
+    else if (roomClash) e.roomId = t('form.err.roomDates')
     if (values.stayType === 'daily') {
       if (!values.toDate) e.toDate = t('form.err.checkOutRequired')
       else if (nights(values.fromDate, values.toDate) < 1) e.toDate = t('form.err.afterCheckIn')
@@ -455,6 +538,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
         taxRate: Number(values.taxRate) || 0,
         extraCharges: Number(values.extraCharges) || 0,
         advance: Number(values.advance) || 0,
+        ...advancePayment(values, Number(values.advance) || 0),
         source: values.source,
         specialRequests: values.specialRequests.trim() || undefined,
         notes: values.notes.trim() || undefined,
@@ -491,6 +575,15 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
           toast(t('form.toast.docsFailed'), 'danger')
         }
       }
+      // …and the ones already on file from their earlier stays.
+      const carried = carriedDocs()
+      if (carried.length) {
+        try {
+          await bookingsApi.reuseDocuments(booking.id, carried.map(({ kind, id }) => ({ kind, id })))
+        } catch {
+          toast(t('form.toast.docsFailed'), 'danger')
+        }
+      }
 
       // The booking is saved — hold the form open on the photo step. onSaved
       // fires from the camera handlers below, whichever way the user exits.
@@ -512,6 +605,8 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
       toDate: values.stayType === 'daily' ? new Date(values.toDate).toISOString() : undefined,
       months: values.stayType === 'monthly' && !tenancyMode ? Number(values.months) : undefined,
       taxRate: Number(values.taxRate) || 0,
+      // One method for the advances taken from every occupant on this form.
+      ...advancePayment(values, pgTotals.advance),
       source: values.source,
       specialRequests: values.specialRequests.trim() || undefined,
       notes: values.notes.trim() || undefined,
@@ -556,6 +651,12 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
       form.append('docTypes', JSON.stringify(files.map(([label]) => label)))
       try { await bookingsApi.uploadDocuments(bookings[i].id, form) } catch { failed++ }
     }))
+    // …and each returning tenant's documents already on file.
+    await Promise.all(occupants.map(async (o, i) => {
+      const carried = occupantCarry(o)
+      if (!carried.length || !bookings[i]) return
+      try { await bookingsApi.reuseDocuments(bookings[i].id, carried.map(({ kind, id }) => ({ kind, id }))) } catch { failed++ }
+    }))
     if (failed) toast(t('form.toast.scansFailed'), 'danger')
 
     onSaved({ group: true, bookings, roomNumber: selectedRoom?.number })
@@ -589,25 +690,33 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
   // with the reason, rather than hidden or (worse) offered.
   const roomOption = (r) => {
     const name = `${t('roomN', { room: r.number })}${typeName(r) ? ` · ${typeName(r)}` : ''}`
+    const avail = roomAvail?.[r.id]
+    const taken = avail ? !avail.free : r.status === 'occupied'
     const reason = r.status === 'maintenance' ? t('form.roomState.maintenance')
       : r.status === 'reserved' ? t('form.roomState.reserved')
-      : r.status === 'occupied' ? (hasBedStays(r) ? t('form.roomState.full', { count: r.bedCount }) : t('form.roomState.occupied')) : ''
+      : !taken ? ''
+      // Taken for these dates: say until when, so staff can offer later dates.
+      : avail?.heldBy?.until ? t('form.roomState.takenUntil', { date: formatDate(avail.heldBy.until) })
+      : hasBedStays(r) ? t('form.roomState.full', { count: r.bedCount }) : t('form.roomState.occupied')
     if (reason) return { value: r.id, label: `${name} — ${reason}`, disabled: true }
-    if (!isBedRoom(r)) return { value: r.id, label: name }
+    // Someone is in it today, but it is free for the dates asked.
+    const later = avail && r.status === 'occupied' ? ` · ${t('form.roomState.freeForDates')}` : ''
+    if (!isBedRoom(r)) return { value: r.id, label: `${name}${later}` }
     // Partly let bed by bed: say how many are free; otherwise just the bed count.
-    if (!hasBedStays(r)) return { value: r.id, label: `${name} · ${t('form.beds', { count: r.bedCount })}` }
+    if (avail && avail.freeBeds < r.bedCount) return { value: r.id, label: `${name} · ${bedFillLabel(avail.freeBeds, r.bedCount)}` }
+    if (avail || !hasBedStays(r)) return { value: r.id, label: `${name} · ${t('form.beds', { count: r.bedCount })}` }
     const free = bedOccupancy(r).filter((b) => b.state === 'free').length
     return { value: r.id, label: `${name} · ${bedFillLabel(free, r.bedCount)}` }
   }
-  const bookableCount = rooms.filter(isBookable).length
+  const bookableCount = rooms.filter(canBook).length
   const unitWord = values.stayType === 'daily' ? t('form.unit.night') : t('form.unit.month')
   const stayLabel = tenancyMode ? t('form.monthlyUntilMoveOut')
     : pricing.units ? t(values.stayType === 'daily' ? 'form.nights' : 'form.months', { count: pricing.units })
     : t('form.datesNotSet')
   const attachedCount = pgMode
-    ? occupants.reduce((n, o) => n + [o.front, o.back].filter(Boolean).length + guardianDocs(o).length, 0)
+    ? occupants.reduce((n, o) => n + [o.front, o.back].filter(Boolean).length + guardianDocs(o).length + occupantCarry(o).length, 0)
     : values.idTypes.reduce((n, t) => n + [idDocs[t]?.front, idDocs[t]?.back].filter(Boolean).length, 0) +
-      extraDocs.filter((d) => d.file).length + guardianDocs(values).length
+      extraDocs.filter((d) => d.file).length + guardianDocs(values).length + carriedDocs().length
   const shownTotal = pgMode ? pgTotals.total : pricing.total
   const shownBalance = pgMode ? pgTotals.balance : pricing.balance
 
@@ -652,6 +761,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                           {lookup.lastStay && ` · ${t('form.lookup.last', { no: lookup.lastStay.bookingNo })}`}
                           {lookup.lastStay?.roomNumber && ` · ${t('roomN', { room: lookup.lastStay.roomNumber })}`}
                           {lookup.lastStay?.fromDate && ` · ${formatDate(lookup.lastStay.fromDate)}`}
+                          {onFile.length > 0 && ` · ${t('form.lookup.docs', { count: onFile.length })}`}
                         </span>
                         <button type="button" onClick={clearGuest}
                                 className="ml-auto font-medium text-ink3 hover:text-danger transition-colors pointer-coarse:min-h-11">
@@ -679,6 +789,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
 
                 <p className="col-span-2 lg:col-span-12 pt-1 text-xs font-semibold text-ink2">{t('guardian.title')}</p>
                 <GuardianFields values={values} errors={errors} onScan={setDocCamera}
+                                existingFor={existingFor} onDropExisting={dropOnFile}
                                 onChange={(k, val) => setValues((v) => ({ ...v, [k]: val }))} />
               </div>
             </Section>
@@ -687,7 +798,8 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
             {/* ── Stay ── */}
             <Section title={t('form.stayRoom')} hint={stayLabel}>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-3.5">
-                <Field label={t('common:room')} name="roomId" value={values.roomId} onChange={set('roomId')} error={errors.roomId}
+                <Field label={t('common:room')} name="roomId" value={values.roomId} onChange={set('roomId')}
+                       error={errors.roomId || (roomClash ? t('form.err.roomDates') : undefined)}
                        options={
                          loadingRooms
                            ? [{ value: '', label: t('form.loadingRooms') }]
@@ -780,6 +892,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                     loading={bedAvail.loading}
                     occupants={occupants}
                     onChange={setOccupants}
+                    onPhoneComplete={lookupOccupant}
                     errors={errors}
                     unit={unitWord}
                     defaultRate={bedRate(selectedRoom, values.stayType)}
@@ -797,6 +910,16 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-3.5 items-end">
                   <Field label={t('form.gstPct')} type="number" min="0" value={values.taxRate} onChange={set('taxRate')}
                          hint={t('form.gstIncludedRent')} />
+                  {pgTotals.advance > 0 && (
+                    <>
+                      <Field label={t('form.advanceMethod')} value={values.advanceMethod} onChange={set('advanceMethod')}
+                             options={PAY_METHODS.map((value) => ({ value, label: t(`methods.${value}`) }))} />
+                      {values.advanceMethod !== 'cash' && (
+                        <Field label={t('rent.reference')} value={values.advanceReference} onChange={set('advanceReference')}
+                               placeholder={t('rent.referencePlaceholder')} maxLength={100} />
+                      )}
+                    </>
+                  )}
                   <p className="md:col-span-2 text-xs text-ink3 m-0 pb-1">
                     {t('form.depositNote')}
                   </p>
@@ -828,6 +951,16 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                   <Field label={t('form.extraInr')} type="number" min="0" value={values.extraCharges} onChange={set('extraCharges')} />
                 )}
                 <Field label={t('form.advanceInr')} type="number" min="0" value={values.advance} onChange={set('advance')} />
+                {Number(values.advance) > 0 && (
+                  <>
+                    <Field label={t('form.advanceMethod')} value={values.advanceMethod} onChange={set('advanceMethod')}
+                           options={PAY_METHODS.map((value) => ({ value, label: t(`methods.${value}`) }))} />
+                    {values.advanceMethod !== 'cash' && (
+                      <Field label={t('rent.reference')} value={values.advanceReference} onChange={set('advanceReference')}
+                             placeholder={t('rent.referencePlaceholder')} maxLength={100} />
+                    )}
+                  </>
+                )}
               </div>
             </Section>
             )}
@@ -875,7 +1008,8 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
               ) : (
                 <div className="space-y-3 mt-4">
                   {values.idTypes.map((type) => {
-                    const done = [idDocs[type]?.front, idDocs[type]?.back].filter(Boolean).length
+                    const done = ['front', 'back'].filter((side) =>
+                      idDocs[type]?.[side] || existingFor(`${type} — ${side === 'front' ? 'Front' : 'Back'}`)).length
                     return (
                       <div key={type} className="rounded-xl border border-line bg-surface2 p-3">
                         <div className="flex items-center justify-between mb-2">
@@ -890,6 +1024,8 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                           <UploadZone
                             label={t('form.front')}
                             file={idDocs[type]?.front}
+                            existing={existingFor(`${type} — Front`)}
+                            onDropExisting={dropOnFile}
                             onPick={(f) => setIdDoc(type, 'front', f)}
                             onScan={() => setDocCamera({
                               title: t('form.scanSide', { doc: idTypeLabel(type), side: t('form.front') }),
@@ -900,6 +1036,8 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                           <UploadZone
                             label={t('form.back')}
                             file={idDocs[type]?.back}
+                            existing={existingFor(`${type} — Back`)}
+                            onDropExisting={dropOnFile}
                             onPick={(f) => setIdDoc(type, 'back', f)}
                             onScan={() => setDocCamera({
                               title: t('form.scanSide', { doc: idTypeLabel(type), side: t('form.back') }),
@@ -911,6 +1049,24 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                       </div>
                     )
                   })}
+                </div>
+              )}
+
+              {onFile.some((d) => !hasTile(d)) && (
+                <div className="mt-3 rounded-xl border border-line bg-surface2 p-3">
+                  <div className="text-xs font-semibold text-ink2 mb-1.5">{t('form.alsoOnFile')}</div>
+                  <ul className="space-y-1">
+                    {onFile.filter((d) => !hasTile(d)).map((d) => (
+                      <li key={d.id} className="flex items-center gap-2 text-xs text-ink2">
+                        <a href={d.url} target="_blank" rel="noreferrer" className="min-w-0 truncate underline hover:text-gold">{d.docType}</a>
+                        <span className="text-ink3 shrink-0">{formatDate(d.uploadedAt)}</span>
+                        <button type="button" onClick={() => dropOnFile(d)}
+                                className="ml-auto text-ink3 hover:text-danger-text pointer-coarse:min-h-11 pointer-coarse:px-2">
+                          {t('common:remove')}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
@@ -1007,7 +1163,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                   <span className="font-display font-bold text-ink">{tenancyMode ? t('form.billedAtMoveIn') : t('form.totalRent')}</span>
                   <span className="font-display font-bold text-lg text-gold">{inr(pgTotals.total)}</span>
                 </div>
-                <SumRow label={tenancyMode ? t('form.advanceAgainstRent') : t('form.advanceCollected')} value={inr(pgTotals.advance)} />
+                <SumRow label={`${tenancyMode ? t('form.advanceAgainstRent') : t('form.advanceCollected')}${pgTotals.advance > 0 ? ` · ${t(`methods.${values.advanceMethod}`)}` : ''}`} value={inr(pgTotals.advance)} />
                 <div className="flex items-baseline justify-between font-semibold text-ink">
                   <span>{tenancyMode ? t('form.dueAtMoveIn') : t('form.balanceDue')}</span><span>{inr(pgTotals.balance)}</span>
                 </div>
@@ -1038,7 +1194,7 @@ export default function BookingForm({ onSaved, onCancel, initialRoomId }) {
                   <span className="font-display font-bold text-lg text-gold">{inr(pricing.total)}</span>
                 </div>
 
-                <SumRow label={tenancyMode ? t('form.advanceAgainstRent') : t('form.advance')} value={inr(values.advance)} />
+                <SumRow label={`${tenancyMode ? t('form.advanceAgainstRent') : t('form.advance')}${Number(values.advance) > 0 ? ` · ${t(`methods.${values.advanceMethod}`)}` : ''}`} value={inr(values.advance)} />
                 <div className="flex items-baseline justify-between font-semibold text-ink">
                   <span>{tenancyMode ? t('form.dueAtMoveIn') : t('form.balanceDue')}</span><span>{inr(Math.max(0, pricing.balance))}</span>
                 </div>

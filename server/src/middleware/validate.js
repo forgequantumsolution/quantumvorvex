@@ -43,6 +43,8 @@ export function validate(schema) {
 
 export const EXPENSE_GROUPS = ['utilities', 'staff', 'repairs', 'housekeeping', 'guest_supplies', 'commission', 'taxes_fees', 'transport', 'refunds', 'admin_other']
 const EXPENSE_MODES     = ['cash', 'upi', 'bank', 'card', 'cheque']
+// How a guest pays on a booking (the values the Payment ledger stores).
+const PAYMENT_METHODS   = ['cash', 'upi', 'card', 'bank_transfer', 'cheque']
 const EXPENSE_PAID_FROM = ['reception', 'owner', 'bank']
 
 // YYYY-MM-DD (or a full ISO timestamp); the controller turns it into a local day.
@@ -61,6 +63,8 @@ const expenseFields = z.object({
 })
 
 // ── Visitors ──
+export const MAINTENANCE_CATEGORIES = ['Plumbing', 'Electrical', 'HVAC', 'Furniture', 'Appliances', 'WiFi', 'Housekeeping', 'Pest Control', 'Civil', 'Safety', 'Other']
+export const MAINTENANCE_FREQUENCIES = ['Weekly', 'Fortnightly', 'Monthly', 'Quarterly', 'Half-Yearly', 'Yearly']
 export const VISITOR_PURPOSES = ['guest_visit', 'meeting', 'delivery', 'vendor', 'maintenance', 'interview', 'other']
 export const VISITOR_ID_TYPES = ['aadhaar', 'pan', 'driving_licence', 'passport', 'voter_id', 'other']
 const optText = (max) => z.string().trim().max(max).optional().nullable().transform((v) => (v ? v : null))
@@ -361,6 +365,9 @@ export const schemas = {
     taxRate:      z.coerce.number().min(0).max(30).optional(),
     extraCharges: z.coerce.number().min(0).max(1000000).default(0),
     advance:      z.coerce.number().min(0).max(1000000).default(0),
+    // How the advance was paid, and its UPI / card / cheque reference.
+    advanceMethod:    z.enum(PAYMENT_METHODS).optional().nullable(),
+    advanceReference: z.string().max(100).trim().optional().nullable(),
     // Meta
     notes:           z.string().max(1000).optional().nullable(),
     specialRequests: z.string().max(1000).optional().nullable(),
@@ -387,6 +394,9 @@ export const schemas = {
     notes:           z.string().max(1000).optional().nullable(),
     specialRequests: z.string().max(1000).optional().nullable(),
     source:       z.enum(['walk_in', 'phone', 'website', 'ota', 'referral', 'corporate']).default('walk_in'),
+    // How every occupant's advance was paid, and its UPI / card / cheque reference.
+    advanceMethod:    z.enum(PAYMENT_METHODS).optional().nullable(),
+    advanceReference: z.string().max(100).trim().optional().nullable(),
     // Meal plan for every occupant (Food module).
     meal:         bookingMeal,
     occupants: z.array(z.object({
@@ -434,6 +444,9 @@ export const schemas = {
     taxRate:         z.coerce.number().min(0).max(30).optional(),
     extraCharges:    z.coerce.number().min(0).max(1000000).optional(),
     advance:         z.coerce.number().min(0).max(1000000).optional(),
+    // How the advance was paid, and its UPI / card / cheque reference.
+    advanceMethod:    z.enum(PAYMENT_METHODS).optional().nullable(),
+    advanceReference: z.string().max(100).trim().optional().nullable(),
     notes:           z.string().max(1000).optional().nullable(),
     specialRequests: z.string().max(1000).optional().nullable(),
     source:          z.enum(['walk_in', 'phone', 'website', 'ota', 'referral', 'corporate']).optional(),
@@ -444,9 +457,46 @@ export const schemas = {
   // Booking — cancel
   cancelBooking: z.object({
     reason: z.string().max(500).optional().nullable(),
+    note:   z.string().max(1000).trim().optional().nullable(),
+    // Of the money already paid: how much goes back to the guest (0 = no refund),
+    // and whether it has been handed over now or is still to be paid.
+    refund:          z.coerce.number().min(0).max(10000000).default(0),
+    refundPaid:      z.boolean().default(true),
+    refundMethod:    z.enum(PAYMENT_METHODS).optional().nullable(),
+    refundReference: z.string().max(100).trim().optional().nullable(),
+  }),
+  // Pay out a refund that was promised when the booking was cancelled
+  payCancelRefund: z.object({
+    method:    z.enum(PAYMENT_METHODS).default('cash'),
+    reference: z.string().max(100).trim().optional().nullable(),
   }),
 
   // Booking — check-in (optionally completes guest ID details + advance)
+  // Booking — attach documents already on file from the guest's earlier stays
+  reuseDocuments: z.object({
+    documents: z.array(z.object({
+      kind: z.enum(['booking', 'guest']),
+      id:   z.string().min(1).max(40),
+    })).min(1).max(20),
+  }),
+
+  // Booking — write down a payment mistake (a record only; nothing is recalculated)
+  paymentNote: z.object({
+    kind:   z.enum(['wrong_amount', 'wrong_method', 'missed', 'duplicate', 'other']).default('other'),
+    amount: z.preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().min(0).max(10000000).nullable()).optional(),
+    note:   z.string({ error: 'Describe what went wrong' }).trim().min(5, 'Describe what went wrong').max(1000),
+  }),
+
+  // Booking — move to another room or bed
+  changeRoom: z.object({
+    roomId:     z.string().cuid('Select a valid room'),
+    bedNo:      z.coerce.number().int().min(1).max(50).optional().nullable(),
+    roomRate:   z.coerce.number().min(0).max(1000000).optional(),
+    // PG tenancy only: a one-time charge for the rest of the month already billed.
+    adjustment: z.coerce.number().min(0).max(1000000).optional(),
+    reason:     z.string().max(200).trim().optional().nullable(),
+  }),
+
   checkInBooking: z.object({
     idType:   z.string().max(200).optional().nullable(),
     idNumber: z.string().max(50).optional().nullable(),
@@ -511,14 +561,18 @@ export const schemas = {
 
   // Maintenance
   createMaintenanceRequest: z.object({
-    roomId:      z.string().cuid('Select a valid room'),
-    category:    z.enum(['Plumbing', 'Electrical', 'HVAC', 'Furniture', 'Housekeeping', 'Other']).default('Other'),
+    roomId:      z.string().cuid('Select a valid room').optional().nullable(),
+    area:        z.string().max(80).trim().optional().nullable(),
+    bedNo:       z.number().int().min(1).max(26).optional().nullable(),
+    blocksRoom:  z.boolean().optional(),
+    category:    z.enum(MAINTENANCE_CATEGORIES).default('Other'),
     title:       z.string().min(2, 'A short title is required').max(120).trim(),
     description: z.string().max(1000).optional().nullable(),
     priority:    z.enum(['Low', 'Medium', 'High', 'Urgent']).default('Medium'),
     reportedBy:  z.string().max(100).optional().nullable(),
     assignedTo:  z.string().max(100).optional().nullable(),
     photoUrl:    z.string().max(500).optional().nullable(),
+    dueAt:       z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid date').optional().nullable(),
   }),
 
   // Guest-submitted ticket via room QR code (public, unauthenticated).
@@ -526,23 +580,59 @@ export const schemas = {
   // are never trusted from the client.
   createGuestMaintenanceRequest: z.object({
     qrToken:     z.string().min(8, 'Invalid QR code').max(128),
-    category:    z.enum(['Plumbing', 'Electrical', 'HVAC', 'Furniture', 'Housekeeping', 'Other']).default('Other'),
+    category:    z.enum(MAINTENANCE_CATEGORIES).default('Other'),
     title:       z.string().min(2, 'Please describe the issue').max(120).trim(),
     description: z.string().max(1000).optional().nullable(),
   }),
 
   updateMaintenanceRequest: z.object({
-    category:    z.enum(['Plumbing', 'Electrical', 'HVAC', 'Furniture', 'Housekeeping', 'Other']).optional(),
+    category:    z.enum(MAINTENANCE_CATEGORIES).optional(),
     title:       z.string().min(2).max(120).trim().optional(),
     description: z.string().max(1000).optional().nullable(),
     priority:    z.enum(['Low', 'Medium', 'High', 'Urgent']).optional(),
-    status:      z.enum(['Open', 'In Progress', 'Resolved']).optional(),
+    status:      z.enum(['Open', 'In Progress', 'On Hold', 'Resolved']).optional(),
     assignedTo:  z.string().max(100).optional().nullable(),
+    dueAt:       z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid date').optional().nullable(),
+    blocksRoom:  z.boolean().optional(),
+    resolution:  z.string().max(1000).optional().nullable(),
+    cost:        z.number().min(0, 'Cost cannot be negative').max(10000000).optional(),
+    vendor:      z.string().max(100).optional().nullable(),
+    // Also write the cost into the cash book.
+    expense: z.object({
+      categoryId:  z.string().min(1, 'Choose an expense category'),
+      paymentMode: z.enum(['cash', 'upi', 'bank', 'card', 'cheque']).default('cash'),
+      paidFrom:    z.enum(['reception', 'owner', 'bank']).default('reception'),
+    }).optional().nullable(),
   }),
 
   addMaintenanceNote: z.object({
     author:  z.string().max(100).optional().nullable(),
     content: z.string().min(1, 'Note cannot be empty').max(1000).trim(),
+  }),
+
+  createMaintenanceSchedule: z.object({
+    task:       z.string().min(2, 'Enter the task').max(120).trim(),
+    roomType:   z.string().min(1, 'Enter where the task applies').max(80).trim(),
+    frequency:  z.enum(MAINTENANCE_FREQUENCIES),
+    assignedTo: z.string().max(100).optional().nullable(),
+    nextDue:    z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter the next due date'),
+    lastDone:   z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid date').optional().nullable(),
+    notes:      z.string().max(500).optional().nullable(),
+  }),
+
+  updateMaintenanceSchedule: z.object({
+    task:       z.string().min(2).max(120).trim().optional(),
+    roomType:   z.string().min(1).max(80).trim().optional(),
+    frequency:  z.enum(MAINTENANCE_FREQUENCIES).optional(),
+    assignedTo: z.string().max(100).optional().nullable(),
+    nextDue:    z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid date').optional(),
+    lastDone:   z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid date').optional().nullable(),
+    notes:      z.string().max(500).optional().nullable(),
+    active:     z.boolean().optional(),
+  }),
+
+  completeMaintenanceSchedule: z.object({
+    doneOn: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid date').optional().nullable(),
   }),
 
   // Expenses (cash book)
@@ -589,7 +679,15 @@ export const schemas = {
   }),
 
   // Visitors (desk entry). checkIn: true checks them in now; expectedAt pre-registers.
+  // The desk must record where the visitor is from, whom they are meeting, the
+  // room and an ID proof with its number (the ID scans are uploaded right after).
   createVisitor: visitorFields.extend({
+    company:    z.string({ error: 'Enter where the visitor is from' }).trim().min(1, 'Enter where the visitor is from').max(80),
+    hostName:   z.string({ error: 'Enter whom they are meeting' }).trim().min(1, 'Enter whom they are meeting').max(80),
+    roomNumber: z.string({ error: 'Enter the room number' }).trim().min(1, 'Enter the room number').max(10),
+    companions: z.number({ error: 'Enter how many people are with them' }).int().min(0).max(20),
+    idType:     z.enum(VISITOR_ID_TYPES, { error: 'Select an ID proof' }),
+    idNumber:   z.string({ error: 'Enter the ID number' }).trim().min(1, 'Enter the ID number').max(30),
     checkIn:    z.boolean().optional(),
     expectedAt: z.string().trim().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid date and time').optional().nullable(),
   }),
@@ -603,7 +701,12 @@ export const schemas = {
       for (const i of r.error.issues) ctx.addIssue({ code: 'custom', message: i.message, path: i.path })
       return z.NEVER
     }
-    return Object.fromEntries(Object.entries(r.data).filter(([k]) => k in raw))
+    const sent = Object.fromEntries(Object.entries(r.data).filter(([k]) => k in raw))
+    // An edit may leave these out, but not blank them.
+    for (const k of ['company', 'hostName', 'roomNumber', 'idType']) {
+      if (k in sent && !sent[k]) ctx.addIssue({ code: 'custom', message: 'This field is required', path: [k] })
+    }
+    return sent
   }),
   // A visitor scanning the property QR. Consent to the privacy notice is required.
   publicVisitor: visitorFields.omit({ notes: true }).extend({

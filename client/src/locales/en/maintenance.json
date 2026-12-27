@@ -1,7 +1,7 @@
 {
   "title": "Maintenance",
-  "subtitle": "Room issues, repairs and their status",
-  "searchPlaceholder": "Search room, title, category",
+  "subtitle": "Repairs, room issues and planned work",
+  "searchPlaceholder": "Search room, area, title, staff",
   "newTicket": "New ticket",
   "tickets": "Tickets",
   "shown": "{{count}} of {{total}} shown",
@@ -12,12 +12,14 @@
   "deleteTicket": "Delete ticket",
   "stats": {
     "total": "Total tickets",
-    "urgent": "Urgent unresolved"
+    "urgent": "Urgent unresolved",
+    "overdue": "Overdue"
   },
   "status": {
     "Open": "Open",
     "In Progress": "In Progress",
-    "Resolved": "Resolved"
+    "Resolved": "Resolved",
+    "On Hold": "On hold"
   },
   "priority": {
     "Low": "Low",
@@ -31,13 +33,19 @@
     "HVAC": "HVAC",
     "Furniture": "Furniture",
     "Housekeeping": "Housekeeping",
-    "Other": "Other"
+    "Other": "Other",
+    "Appliances": "Appliances",
+    "WiFi": "WiFi / Internet",
+    "Pest Control": "Pest control",
+    "Civil": "Civil / Painting",
+    "Safety": "Safety"
   },
   "reporter": {
     "Front Desk": "Front Desk",
     "Housekeeping": "Housekeeping",
     "Guest": "Guest",
-    "Manager": "Manager"
+    "Manager": "Manager",
+    "Planned work": "Planned work"
   },
   "empty": {
     "noMatch": "No matching tickets",
@@ -52,7 +60,10 @@
     "marked": "Ticket marked {{status}}",
     "updateFailed": "Update failed",
     "deleted": "Ticket {{ticketNo}} deleted",
-    "deleteFailed": "Could not delete ticket"
+    "deleteFailed": "Could not delete ticket",
+    "createdAt": "Ticket {{ticketNo}} created for {{place}}",
+    "saved": "Ticket saved",
+    "resolved": "Ticket {{ticketNo}} resolved"
   },
   "delete": {
     "title": "Delete Ticket",
@@ -74,8 +85,29 @@
     "descriptionPlaceholder": "Details of the issue…",
     "priority": "Priority",
     "assignTo": "Assign to",
-    "assignPlaceholder": "Technician (optional)",
-    "reportedBy": "Reported by"
+    "assignPlaceholder": "Staff or technician (optional)",
+    "reportedBy": "Reported by",
+    "where": "Where is the problem?",
+    "where_room": "Room / bed",
+    "where_area": "Common area",
+    "occupied": "occupied",
+    "bed": "Bed",
+    "wholeRoom": "Whole room",
+    "area": "Area",
+    "areaOther": "Other (type it)",
+    "areaName": "Area name",
+    "areaPlaceholder": "e.g. Store room",
+    "areaRequired": "Enter the area name",
+    "dueAt": "Fix by",
+    "dueHint": {
+      "Urgent": "Left empty: 4 hours from now",
+      "High": "Left empty: 1 day from now",
+      "Medium": "Left empty: 3 days from now",
+      "Low": "Left empty: 7 days from now"
+    },
+    "blockRoom": "Take this room out of service",
+    "blockHint": "The room cannot be booked until this ticket is resolved. Leave off for small repairs.",
+    "blockOccupied": "A guest is staying in this room, so it cannot be taken out of service."
   },
   "guest": {
     "title": "Report an Issue",
@@ -96,6 +128,130 @@
     "footer": "No login needed · Your room staff will be notified"
   },
   "tabs": {
-    "urgent": "Urgent"
+    "urgent": "Urgent",
+    "overdue": "Overdue"
+  },
+  "bedNo": "Bed {{bed}}",
+  "commonArea": "Common area",
+  "roomBlocked": "Room out of service",
+  "filter": {
+    "allCategories": "All categories",
+    "everyone": "All staff"
+  },
+  "area": {
+    "Reception": "Reception",
+    "Lobby": "Lobby",
+    "Corridor": "Corridor",
+    "Staircase": "Staircase",
+    "Lift": "Lift",
+    "Kitchen": "Kitchen",
+    "Dining hall": "Dining hall",
+    "Common washroom": "Common washroom",
+    "Terrace": "Terrace",
+    "Parking": "Parking",
+    "Water tank": "Water tank",
+    "Generator": "Generator",
+    "Laundry": "Laundry",
+    "Garden": "Garden",
+    "Whole building": "Whole building"
+  },
+  "frequency": {
+    "Weekly": "Every week",
+    "Fortnightly": "Every 2 weeks",
+    "Monthly": "Every month",
+    "Quarterly": "Every 3 months",
+    "Half-Yearly": "Every 6 months",
+    "Yearly": "Every year"
+  },
+  "due": {
+    "by": "Fix by {{date}}",
+    "fixed": "Fixed {{date}}",
+    "overdueH": "Overdue by {{n}} h",
+    "overdueD_one": "Overdue by {{count}} day",
+    "overdueD_other": "Overdue by {{count}} days"
+  },
+  "resolve": {
+    "title": "Mark as resolved",
+    "confirm": "Mark resolved",
+    "work": "What was done",
+    "workPlaceholder": "e.g. Replaced the tap washer",
+    "required": "Write what was done",
+    "costInvalid": "Cost cannot be negative",
+    "cost": "Cost (₹)",
+    "costHint": "Parts and labour. Leave empty if nothing was spent.",
+    "vendor": "Paid to",
+    "vendorPlaceholder": "Shop or technician",
+    "addExpense": "Add this cost to Expenses",
+    "addExpenseHint": "Saves it in the cash book so it is not entered twice.",
+    "expenseCategory": "Expense category",
+    "paymentMode": "Paid by",
+    "paidFrom": "Paid from",
+    "alreadyInExpenses": "The cost of this ticket is already in Expenses. Changing it here does not change that entry.",
+    "unblocks": "The room will be back in service once this is resolved.",
+    "mode": {
+      "cash": "Cash",
+      "upi": "UPI",
+      "bank": "Bank transfer",
+      "card": "Card",
+      "cheque": "Cheque"
+    },
+    "from": {
+      "reception": "Reception cash",
+      "owner": "Owner",
+      "bank": "Bank account"
+    }
+  },
+  "detail": {
+    "reported": "Reported by {{by}} on {{date}}",
+    "save": "Save changes",
+    "workDone": "Work done",
+    "cost": "Cost",
+    "inExpenses": "in Expenses",
+    "vendor": "Paid to",
+    "started": "Started",
+    "resolvedAt": "Resolved",
+    "activity": "Notes and history",
+    "addNote": "Add note",
+    "notePlaceholder": "Write an update, e.g. waiting for the spare part",
+    "noActivity": "Nothing recorded yet."
+  },
+  "planned": {
+    "title": "Planned work",
+    "subtitle": "Jobs that repeat, with the date each is next due",
+    "newTask": "New task",
+    "newTitle": "New planned task",
+    "editTitle": "Edit planned task",
+    "formHint": "A job that repeats, such as AC servicing or pest control",
+    "task": "Task",
+    "taskPlaceholder": "e.g. Water tank cleaning",
+    "where": "Applies to",
+    "wherePlaceholder": "All rooms, a room type or an area",
+    "allRooms": "All rooms",
+    "frequency": "How often",
+    "nextDue": "Next due",
+    "lastDone": "Last done",
+    "done": "Done",
+    "createTicket": "Create ticket",
+    "dueToday": "Due today",
+    "dueIn_one": "Due in {{count}} day",
+    "dueIn_other": "Due in {{count}} days",
+    "overdue_one": "Overdue by {{count}} day",
+    "overdue_other": "Overdue by {{count}} days",
+    "ticketOpen": "Ticket {{ticketNo}} open",
+    "empty": "No planned work yet",
+    "emptyHint": "Add jobs that repeat, such as AC servicing, pest control or tank cleaning.",
+    "deleteTitle": "Delete planned task",
+    "deleteMsg": "Delete \"{{task}}\"? It will no longer come up as due.",
+    "err": {
+      "task": "Enter the task",
+      "where": "Enter where it applies",
+      "nextDue": "Choose the next due date"
+    },
+    "toast": {
+      "done": "{{task}} marked done. Next date set.",
+      "ticket": "Ticket {{ticketNo}} created",
+      "saved": "Task saved",
+      "deleted": "Task deleted"
+    }
   }
 }

@@ -1,10 +1,11 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
+import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts'
 import {
   LuRefreshCw, LuPlus, LuChevronRight, LuArrowUp, LuArrowDown, LuChevronsUpDown,
   LuTriangleAlert, LuWrench, LuCalendarCheck, LuCircleCheck, LuCalendarPlus, LuDoorOpen, LuLayers, LuWallet,
   LuBedDouble, LuTrendingUp, LuUsers, LuLogIn, LuCircleAlert, LuFilter, LuX, LuCheck,
+  LuReceipt, LuPiggyBank, LuChartColumn, LuCalendarDays,
 } from 'react-icons/lu'
 import StatCard from '../../ui-tw/StatCard'
 import { StatStrip, DataTable } from '../../ui-tw'
@@ -29,6 +30,10 @@ function useCssVar(name) {
 }
 
 const pct = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : 0)
+// Short money for chart axes; a loss keeps its minus sign.
+const axisMoney = (v) => (v < 0 ? `−${formatCurrencyCompact(-v)}` : formatCurrencyCompact(v))
+// % change of `now` on `before`; null when there is nothing to compare with.
+const change = (now, before) => (before > 0 ? Math.round(((now - before) / before) * 100) : null)
 const nightLabel = (iso, i, tonight) =>
   i === 0 ? tonight : new Date(`${iso}T00:00:00`).toLocaleDateString(appLocale(), { weekday: 'short', day: 'numeric' })
 const longDate = (iso) =>
@@ -102,8 +107,8 @@ function MiniForecast({ forecast, sellable, accent }) {
 
 // ─── KPI header ───────────────────────────────────────────────────────────────
 
-function KpiTile({ label, value, sub, icon: Icon, tone, onClick }) {
-  return <StatCard label={label} value={value} hint={sub} icon={Icon && <Icon />} tone={tone} onClick={onClick} />
+function KpiTile({ label, value, sub, icon: Icon, tone, onClick, trend, trendGoodWhenDown }) {
+  return <StatCard label={label} value={value} hint={sub} icon={Icon && <Icon />} tone={tone} onClick={onClick} trend={trend ?? undefined} trendGoodWhenDown={trendGoodWhenDown} />
 }
 
 function HeroOccupancy({ totals, accent }) {
@@ -388,6 +393,331 @@ function CollectionsChart({ series, accent, trend, onTrend }) {
   )
 }
 
+// ─── Revenue and expenses by month ────────────────────────────────────────────
+
+const monthDate = (ym) => new Date(`${ym}-01T00:00:00`)
+const monthShort = (ym) => monthDate(ym).toLocaleDateString(appLocale(), { month: 'short' })
+const monthLong = (ym) => monthDate(ym).toLocaleDateString(appLocale(), { month: 'long', year: 'numeric' })
+
+function MonthlyTooltip({ active, payload, withExpenses }) {
+  const { t } = useTranslation('portfolio')
+  if (!active || !payload?.length) return null
+  const d = payload[0].payload
+  const row = (label, value, swatch, strong) => (
+    <div className="flex items-center justify-between gap-5 text-xs mt-1">
+      <span className="inline-flex items-center gap-1.5 text-ink2">
+        {swatch && <span className="w-2 h-2 rounded-[2px]" style={{ background: swatch }} aria-hidden />}{label}
+      </span>
+      <span className={strong ? 'font-bold text-ink' : 'font-semibold text-ink'} style={tabular}>{value}</span>
+    </div>
+  )
+  return (
+    <div className="bg-surface border border-line rounded-lg shadow-[var(--shadow-md)] px-3 py-2 min-w-[170px]">
+      <div className="text-xs text-ink3">{monthLong(d.month)}</div>
+      {row(t('monthly.revenue'), formatCurrency(d.revenue), payload[0].fill)}
+      {withExpenses && row(t('monthly.expenses'), formatCurrency(d.expenses), payload[1]?.fill)}
+      {withExpenses && <div className="border-t border-line mt-1.5 pt-0.5">{row(t('monthly.net'), formatCurrency(d.net), null, true)}</div>}
+    </div>
+  )
+}
+
+// Money in against money out, one pair of bars per calendar month. Without
+// access to the cash book only revenue is drawn.
+function MonthlyChart({ months, accent, second }) {
+  const { t } = useTranslation('portfolio')
+  const withExpenses = months.length > 0 && months.every((m) => m.expenses != null)
+  const data = months.map((m) => ({
+    ...m, label: monthShort(m.month),
+    net: withExpenses ? Math.round((m.revenue + (m.otherIncome || 0) - m.expenses) * 100) / 100 : null,
+  }))
+  const empty = !data.some((m) => m.revenue > 0 || m.expenses > 0)
+  return (
+    <Card
+      title={t(withExpenses ? 'monthly.title' : 'monthly.titleRevenue', { count: months.length })}
+      sub={t(withExpenses ? 'monthly.sub' : 'monthly.subRevenue')}
+      aside={withExpenses && !empty && (
+        <ul className="list-none m-0 p-0 flex items-center gap-3 text-xs text-ink2">
+          {[[t('monthly.revenue'), accent], [t('monthly.expenses'), second]].map(([label, color]) => (
+            <li key={label} className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: color }} aria-hidden />{label}
+            </li>
+          ))}
+        </ul>
+      )}
+    >
+      {empty ? (
+        <CardEmpty icon={LuChartColumn} title={t('monthly.emptyTitle')} text={t('monthly.emptyText')} />
+      ) : (
+        <>
+          <div className="h-[210px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap="28%" barGap={2}>
+                <CartesianGrid vertical={false} stroke="var(--border)" />
+                <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 10.5, fill: 'var(--text3)' }} />
+                <YAxis tickFormatter={(v) => formatCurrencyCompact(v)} tickLine={false} axisLine={false} width={52}
+                  tick={{ fontSize: 10.5, fill: 'var(--text3)' }} />
+                <Tooltip content={<MonthlyTooltip withExpenses={withExpenses} />} cursor={{ fill: 'var(--chart-track)' }} />
+                <Bar dataKey="revenue" fill={accent} radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />
+                {withExpenses && <Bar dataKey="expenses" fill={second} radius={[4, 4, 0, 0]} maxBarSize={26} isAnimationActive={false} />}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          {/* The same figures as a table, for screen readers. */}
+          <table className="sr-only">
+            <caption>{t(withExpenses ? 'monthly.title' : 'monthly.titleRevenue', { count: months.length })}</caption>
+            <thead><tr><th>{t('monthly.month')}</th><th>{t('monthly.revenue')}</th>{withExpenses && <><th>{t('monthly.expenses')}</th><th>{t('monthly.net')}</th></>}</tr></thead>
+            <tbody>
+              {data.map((m) => (
+                <tr key={m.month}><td>{monthLong(m.month)}</td><td>{formatCurrency(m.revenue)}</td>
+                  {withExpenses && <><td>{formatCurrency(m.expenses)}</td><td>{formatCurrency(m.net)}</td></>}</tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </Card>
+  )
+}
+
+// ─── This month against the month before ──────────────────────────────────────
+
+const monthLabel = (ym) => monthDate(ym).toLocaleDateString(appLocale(), { month: 'short', year: 'numeric' })
+
+// Legend for the two months every comparison chart draws: the month before in
+// the second colour, the chosen month in the accent.
+function MonthLegend({ period, accent, second, dashed = false }) {
+  return (
+    <ul className="list-none m-0 p-0 flex items-center gap-3 text-xs text-ink2">
+      {[[period.previousMonth, second, dashed], [period.month, accent, false]].map(([ym, color, dash]) => (
+        <li key={ym} className="inline-flex items-center gap-1.5">
+          {dash
+            ? <span className="w-4 border-t-2 border-dashed" style={{ borderColor: color }} aria-hidden />
+            : <span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: color }} aria-hidden />}
+          {monthLabel(ym)}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function CompareTooltip({ active, payload, period, title }) {
+  const { t } = useTranslation('portfolio')
+  if (!active || !payload?.length) return null
+  const d = payload[0].payload
+  const diff = change(d.current, d.previous)
+  const row = (ym, value, color) => (
+    <div className="flex items-center justify-between gap-5 text-xs mt-1">
+      <span className="inline-flex items-center gap-1.5 text-ink2">
+        <span className="w-2 h-2 rounded-[2px]" style={{ background: color }} aria-hidden />{monthLabel(ym)}
+      </span>
+      <span className="font-semibold text-ink" style={tabular}>{value == null ? '—' : formatCurrency(value)}</span>
+    </div>
+  )
+  return (
+    <div className="bg-surface border border-line rounded-lg shadow-[var(--shadow-md)] px-3 py-2 min-w-[180px]">
+      <div className="text-xs text-ink3">{title ? title(d) : d.name}</div>
+      {row(period.previousMonth, d.previous, d.colors[0])}
+      {row(period.month, d.current, d.colors[1])}
+      {diff != null && d.current != null && (
+        <div className="flex items-center justify-between gap-5 text-xs border-t border-line mt-1.5 pt-1">
+          <span className="text-ink2">{t('compare.change')}</span>
+          <span className="font-bold text-ink" style={tabular}>{diff > 0 ? '+' : diff < 0 ? '−' : ''}{Math.abs(diff)}%</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Collected, spent and kept: the chosen month beside the month before.
+function MonthCompareCard({ view, period, accent, second }) {
+  const { t } = useTranslation('portfolio')
+  const colors = [second, accent]
+  const data = [
+    { key: 'collected', current: view.collectedThisMonth, previous: view.collectedPrevMonthToDate },
+    view.expensesThisMonth != null && { key: 'expenses', current: view.expensesThisMonth, previous: view.expensesPrevMonthToDate },
+    view.netThisMonth != null && { key: 'net', current: view.netThisMonth, previous: view.netPrevMonthToDate },
+  ].filter(Boolean).map((d) => ({ ...d, name: t(`compare.${d.key}`), colors }))
+  const empty = !data.some((d) => d.current || d.previous)
+  const title = t('compare.title', { month: monthLabel(period.month), prev: monthLabel(period.previousMonth) })
+  return (
+    <Card title={title} sub={t(period.partial ? 'compare.subPartial' : 'compare.sub')}
+      aside={!empty && <MonthLegend period={period} accent={accent} second={second} />}>
+      {empty ? (
+        <CardEmpty icon={LuChartColumn} title={t('monthly.emptyTitle')} text={t('monthly.emptyText')} />
+      ) : (
+        <>
+          <div className="h-[230px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} barCategoryGap="26%" barGap={2}>
+                <CartesianGrid vertical={false} stroke="var(--border)" />
+                <XAxis dataKey="name" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'var(--text2)' }} />
+                <YAxis tickFormatter={axisMoney} tickLine={false} axisLine={false} width={52}
+                  tick={{ fontSize: 10.5, fill: 'var(--text3)' }} />
+                <Tooltip content={<CompareTooltip period={period} />} cursor={{ fill: 'var(--chart-track)' }} />
+                <Bar dataKey="previous" fill={second} radius={[4, 4, 0, 0]} maxBarSize={30} isAnimationActive={false} />
+                <Bar dataKey="current" fill={accent} radius={[4, 4, 0, 0]} maxBarSize={30} isAnimationActive={false} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <CompareTable caption={title} rows={data} period={period} />
+        </>
+      )}
+    </Card>
+  )
+}
+
+// The figures of a comparison chart as a table, for screen readers.
+function CompareTable({ caption, rows, period }) {
+  return (
+    <table className="sr-only">
+      <caption>{caption}</caption>
+      <thead><tr><th /><th>{monthLabel(period.previousMonth)}</th><th>{monthLabel(period.month)}</th></tr></thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.key ?? r.id ?? r.name}><th>{r.name}</th>
+            <td>{r.previous == null ? '—' : formatCurrency(r.previous)}</td><td>{r.current == null ? '—' : formatCurrency(r.current)}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+// Running total of money received, day by day: the chosen month as a solid
+// line, the month before dashed, so a slow or strong month shows at once.
+function CumulativeChart({ daily, period, accent, second }) {
+  const { t } = useTranslation('portfolio')
+  const data = daily.reduce((acc, d) => {
+    const last = acc[acc.length - 1] || { runCurrent: 0, runPrevious: 0 }
+    const runCurrent = Math.round((last.runCurrent + (d.current || 0)) * 100) / 100
+    const runPrevious = Math.round((last.runPrevious + (d.previous || 0)) * 100) / 100
+    acc.push({
+      day: d.day, runCurrent, runPrevious, colors: [second, accent],
+      current: d.current == null ? null : runCurrent, previous: d.previous == null ? null : runPrevious,
+    })
+    return acc
+  }, []).filter((d) => d.current != null || d.previous != null)
+  const totals = data[data.length - 1]
+  const empty = !totals || (totals.runCurrent === 0 && totals.runPrevious === 0)
+  return (
+    <Card title={t('cumulative.title')} sub={t('cumulative.sub')}
+      aside={!empty && <MonthLegend period={period} accent={accent} second={second} dashed />}>
+      {empty ? (
+        <CardEmpty icon={LuWallet} title={t('collections.emptyTitle')} text={t('monthly.emptyText')} />
+      ) : (
+        <div className="h-[230px]">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: 0 }}>
+              <CartesianGrid vertical={false} stroke="var(--border)" />
+              <XAxis dataKey="day" ticks={[1, 5, 10, 15, 20, 25, 30].filter((n) => n <= data.length)} tickLine={false} axisLine={false}
+                tick={{ fontSize: 10.5, fill: 'var(--text3)' }} />
+              <YAxis tickFormatter={axisMoney} tickLine={false} axisLine={false} width={52}
+                tick={{ fontSize: 10.5, fill: 'var(--text3)' }} />
+              <Tooltip content={<CompareTooltip period={period} title={(d) => t('cumulative.day', { day: d.day })} />} cursor={{ stroke: 'var(--border2)' }} />
+              <Line type="monotone" dataKey="previous" stroke={second} strokeWidth={2} strokeDasharray="5 4" dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+              <Line type="monotone" dataKey="current" stroke={accent} strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+// ─── Property against property ────────────────────────────────────────────────
+
+const PROPERTY_METRICS = {
+  collected: (s) => [s.collectedThisMonth, s.collectedPrevMonthToDate],
+  expenses:  (s) => [s.expensesThisMonth, s.expensesPrevMonthToDate],
+  net:       (s) => [s.netThisMonth, s.netPrevMonthToDate],
+}
+
+// Every active property side by side, highest first, each with the chosen month
+// and the month before. The toggle switches between collected, spent and net.
+function ByPropertyChart({ properties, period, accent, second, onOpen }) {
+  const { t } = useTranslation('portfolio')
+  const [metric, setMetric] = useState('collected')
+  const hasCashBook = properties.every((p) => p.stats.expensesThisMonth != null)
+  const active = hasCashBook ? metric : 'collected'
+  const data = properties.map((p) => {
+    const [current, previous] = PROPERTY_METRICS[active](p.stats)
+    return { id: p.id, name: p.name, current, previous, colors: [second, accent] }
+  }).sort((a, b) => b.current - a.current)
+  const pick = (d) => { const id = d?.id ?? d?.payload?.id; if (id) onOpen(id) }
+  return (
+    <Card title={t('byProperty.title')} sub={t('byProperty.sub')}
+      aside={(
+        <div className="flex items-center gap-x-4 gap-y-2 flex-wrap justify-end">
+          <MonthLegend period={period} accent={accent} second={second} />
+          {hasCashBook && (
+            <PeriodToggle options={Object.keys(PROPERTY_METRICS).map((id) => ({ id, label: t(`compare.${id}`) }))}
+              value={active} onChange={setMetric} label={t('byProperty.metricLabel')} />
+          )}
+        </div>
+      )}>
+      <div style={{ height: Math.max(data.length * 62 + 34, 200) }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} layout="vertical" margin={{ top: 0, right: 12, bottom: 0, left: 0 }} barCategoryGap="24%" barGap={2}>
+            <CartesianGrid horizontal={false} stroke="var(--border)" />
+            <XAxis type="number" tickFormatter={axisMoney} tickLine={false} axisLine={false}
+              tick={{ fontSize: 10.5, fill: 'var(--text3)' }} />
+            <YAxis type="category" dataKey="name" width={132} tickLine={false} axisLine={false}
+              tick={{ fontSize: 11.5, fill: 'var(--text)' }} />
+            <Tooltip content={<CompareTooltip period={period} />} cursor={{ fill: 'var(--chart-track)' }} />
+            <Bar dataKey="previous" fill={second} radius={[0, 4, 4, 0]} maxBarSize={14} isAnimationActive={false} onClick={pick} className="cursor-pointer" />
+            <Bar dataKey="current" fill={accent} radius={[0, 4, 4, 0]} maxBarSize={14} isAnimationActive={false} onClick={pick} className="cursor-pointer" />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <CompareTable caption={`${t('byProperty.title')} · ${t(`compare.${active}`)}`} rows={data} period={period} />
+    </Card>
+  )
+}
+
+// ─── Filter bar ───────────────────────────────────────────────────────────────
+
+const MONTH_CHOICES = 12
+const ymOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+
+// Always on screen: the month every money figure covers (compared with the one
+// before it) and, across several properties, which of them are counted.
+function FilterBar({ month, onMonth, period, options, selected, onProperties }) {
+  const { t } = useTranslation('portfolio')
+  const now = new Date()
+  const months = Array.from({ length: MONTH_CHOICES }, (_, i) => ymOf(new Date(now.getFullYear(), now.getMonth() - i, 1)))
+  const chosen = selected.length ? selected : options.map((p) => p.id)
+  const toggle = (id) => {
+    const next = selected.length === 0 ? [id] : chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]
+    onProperties(next.length === options.length || next.length === 0 ? [] : next)
+  }
+  const chip = (on) => `px-3 h-8 pointer-coarse:h-10 rounded-full text-xs font-semibold border transition-colors ${
+    on ? 'bg-gold-bg border-gold text-ink' : 'bg-surface border-line2 text-ink2 hover:border-gold'}`
+  return (
+    <section aria-label={t('filterBar.aria')} className="flex items-center gap-x-4 gap-y-2.5 flex-wrap bg-surface border border-line rounded-[10px] px-3 sm:px-4 py-2.5">
+      <label className="flex items-center gap-2 text-xs font-semibold text-ink2">
+        <LuCalendarDays size={15} className="text-gold" aria-hidden />
+        {t('filterBar.month')}
+        <select className="form-select py-1.5 pr-8 text-[12.5px] font-normal focus:ring-gold/20 focus:border-gold" value={month || months[0]}
+          onChange={(e) => onMonth(e.target.value === months[0] ? '' : e.target.value)}>
+          {months.map((ym, i) => <option key={ym} value={ym}>{i === 0 ? t('filterBar.thisMonth', { month: monthLong(ym) }) : monthLong(ym)}</option>)}
+        </select>
+      </label>
+      {options.length > 1 && (
+        <div role="group" aria-label={t('common:properties')} className="flex items-center gap-1.5 flex-wrap">
+          <button type="button" aria-pressed={!selected.length} onClick={() => onProperties([])} className={chip(!selected.length)}>{t('common:allProperties')}</button>
+          {options.map((p) => (
+            <button key={p.id} type="button" aria-pressed={selected.includes(p.id)} onClick={() => toggle(p.id)} className={chip(selected.includes(p.id))}>{p.name}</button>
+          ))}
+        </div>
+      )}
+      {period && (
+        <span className="t-xs text-ink3 ml-auto">
+          {t(period.partial ? 'filterBar.comparedPartial' : 'filterBar.compared', { prev: monthLong(period.previousMonth) })}
+        </span>
+      )}
+    </section>
+  )
+}
+
 // ─── Payment methods ──────────────────────────────────────────────────────────
 
 const METHODS = ['cash', 'upi', 'card', 'bank', 'bank_transfer', 'cheque', 'online', 'other']
@@ -397,13 +727,13 @@ const methodLabel = (t, m) => {
   return m ? m[0].toUpperCase() + m.slice(1) : t('method.other')
 }
 
-function PaymentMethodsCard({ methods, accent }) {
+function PaymentMethodsCard({ methods, accent, month }) {
   const { t } = useTranslation('portfolio')
   const rows = [...methods].sort((a, b) => b.amount - a.amount)
   const total = rows.reduce((n, m) => n + m.amount, 0)
   const max = rows[0]?.amount || 1
   return (
-    <Card title={t('methods.title')} sub={t('methods.sub')}>
+    <Card title={t('methods.title')} sub={month ? t('methods.subMonth', { month: monthLong(month) }) : t('methods.sub')}>
       {total === 0 ? (
         <CardEmpty icon={LuWallet} title={t('methods.emptyTitle')} text={t('methods.emptyText')} />
       ) : (
@@ -553,6 +883,7 @@ const COLUMNS = [
   { key: 'revpar',      get: (p) => p.stats.revpar, hint: true },
   { key: 'movements',   get: (p) => p.stats.arrivalsToday + p.stats.departuresToday, hint: true },
   { key: 'collected',   get: (p) => p.stats.collectedThisMonth },
+  { key: 'net',         get: (p) => p.stats.netThisMonth ?? -Infinity, hint: true },
   { key: 'outstanding', get: (p) => p.stats.outstanding },
   { key: 'forecast',    sortable: false, align: 'left' },
 ]
@@ -622,6 +953,8 @@ function propertyColumns({ t, accent, sort, onSort }) {
       </>
     ),
     collected: ({ stats: s }) => formatCurrency(s.collectedThisMonth),
+    net: ({ stats: s }) => (s.netThisMonth == null ? dash
+      : <span className={s.netThisMonth < 0 ? 'font-semibold text-[var(--red-text)]' : ''}>{s.netThisMonth < 0 ? '−' : ''}{formatCurrency(Math.abs(s.netThisMonth))}</span>),
     outstanding: ({ stats: s }) => (s.outstanding > 0
       ? <span className="font-semibold text-[var(--amber-text)]">{formatCurrency(s.outstanding)}</span>
       : dash),
@@ -673,8 +1006,8 @@ function PropertyCard({ p, accent, onOpen }) {
           [t('col.adr'), s.adr ? formatCurrencyCompact(s.adr) : '—'],
           [t('col.revpar'), s.revpar ? formatCurrencyCompact(s.revpar) : '—'],
           [t('col.movements'), `${s.arrivalsToday} / ${s.departuresToday}`],
-          [t('kpi.inHouse'), s.inHouse],
           [t('kpi.collected'), formatCurrencyCompact(s.collectedThisMonth)],
+          [t('col.net'), s.netThisMonth == null ? '—' : `${s.netThisMonth < 0 ? '−' : ''}${formatCurrencyCompact(Math.abs(s.netThisMonth))}`],
           [t('col.outstanding'), s.outstanding > 0 ? formatCurrencyCompact(s.outstanding) : '—'],
         ].map(([k, v]) => (
           <div key={k} className="min-w-0">
@@ -895,12 +1228,13 @@ export default function Portfolio() {
   const activeProperty = useAppSelector(selectActiveProperty)
   const scope = useAppSelector((s) => s.ui.dashboardScope)
   const accent = useCssVar('--chart-accent')
+  const second = useCssVar('--chart-series2')
 
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
   const [query, setQuery] = useState('')
-  const [sort, setSort] = useState({ key: 'occupancy', dir: 'desc' })
+  const [sort, setSort] = useState({ key: 'collected', dir: 'desc' })
   // Chart periods, remembered per browser.
   const [period, setPeriod] = useState(() => {
     try { return { forecast: 14, trend: '30', ...JSON.parse(localStorage.getItem(PERIOD_KEY) || '{}') } } catch { return { forecast: 14, trend: '30' } }
@@ -935,6 +1269,9 @@ export default function Portfolio() {
     return v
   })
   const clearFilters = () => changeFilters(NO_FILTERS)
+  // '' = this month; otherwise 'YYYY-MM' of an earlier one. Not remembered: the
+  // dashboard always opens on the current month.
+  const [month, setMonth] = useState('')
   const [showFilters, setShowFilters] = useState(false)
   const closeFilters = useCallback(() => setShowFilters(false), [])
   const propertyParam = filters.properties.join(',')
@@ -942,7 +1279,7 @@ export default function Portfolio() {
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) { setLoading(true); setError(false) }
     try {
-      const { data } = await propertiesApi.summary({ ...period, ...(propertyParam && { properties: propertyParam }) })
+      const { data } = await propertiesApi.summary({ ...period, ...(month && { month }), ...(propertyParam && { properties: propertyParam }) })
       setData(data)
       if (silent) setError(false)
     } catch {
@@ -950,7 +1287,7 @@ export default function Portfolio() {
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [period, propertyParam])
+  }, [period, propertyParam, month])
 
   useEffect(() => { load() }, [load])
 
@@ -1013,7 +1350,7 @@ export default function Portfolio() {
   // totals so every card renders either view unchanged.
   const scoped = scope === 'property'
   const scopedProperty = scoped ? all.find((p) => p.id === activePropertyId) : null
-  const tot = !data ? null : scoped
+  const tot = useMemo(() => (!data ? null : scoped
     ? scopedProperty && {
       ...scopedProperty.stats,
       occupied: scopedProperty.stats.rooms.occupied,
@@ -1024,13 +1361,28 @@ export default function Portfolio() {
       rooms: scopedProperty.stats.rooms.total,
       properties: 1,
     }
-    : data.totals
+    : data.totals), [data, scoped, scopedProperty])
   const scopeLabel = scoped ? (scopedProperty?.name || t('thisProperty'))
     : filters.properties.length ? t('scope.selected', { count: filters.properties.length }) : t('scope.allActive')
   const attention = useMemo(
     () => attentionItems(scoped ? all.filter((p) => p.id === activePropertyId) : all),
     [all, scoped, activePropertyId],
   )
+  // Active properties behind the figures on screen; several of them means the
+  // owner is comparing, so revenue is ranked by property.
+  const inView = useMemo(
+    () => (scoped ? all.filter((p) => p.id === activePropertyId) : all.filter((p) => p.status === 'active')),
+    [all, scoped, activePropertyId],
+  )
+  const comparing = inView.length > 1
+  // The month in view, as the server reports it. Demo data (VITE_MOCK) carries no
+  // month, so fall back to the current one there.
+  const view = useMemo(() => {
+    if (data?.period?.month) return data.period
+    const now = new Date()
+    return { month: ymOf(now), previousMonth: ymOf(new Date(now.getFullYear(), now.getMonth() - 1, 1)), partial: true }
+  }, [data])
+  const hasCashBook = tot?.expensesThisMonth != null
   // Nothing on the books, in house, collected or due anywhere: show guidance
   // instead of a flat chart.
   const hasActivity = !!tot && (
@@ -1080,7 +1432,9 @@ export default function Portfolio() {
           <FilterPanel options={filterOptions} filters={filters} onChange={changeFilters} onClear={clearFilters} onClose={closeFilters} />
         </FilterPopover>
       )}
-      {!scoped && <FilterChips chips={filterChips} onClear={clearFilters} />}
+      <FilterBar month={month} onMonth={setMonth} period={data ? view : null}
+        options={scoped ? [] : filterOptions} selected={filters.properties} onProperties={(ids) => changeFilters({ properties: ids })} />
+      {!scoped && <FilterChips chips={filterChips.filter((c) => c.id !== 'p')} onClear={clearFilters} />}
 
       {!data && loading && <Skeleton />}
 
@@ -1098,20 +1452,73 @@ export default function Portfolio() {
           {/* Hero + KPIs. The KPI strips (two rows of three) show from xl and
               deep-link to the active property's pages; below xl only the hero
               stays, full width. */}
+          {/* Money this month, first and on every screen size: what came in, what
+              went out, what is left and what is still owed. The pills compare
+              with the same days of last month. */}
+          <section aria-label={t('money.aria')}>
+            {/* One strip from xl; below it the same tiles as a 2 × 2 grid of cards. */}
+            {(() => {
+              // Phones get short amounts (₹3.1L) so the figure and its arrow both fit.
+              const tiles = (money) => (
+                <>
+                  <KpiTile icon={LuWallet} tone="green" label={t('kpi.collected')} value={money(tot.collectedThisMonth)}
+                    trend={change(tot.collectedThisMonth, tot.collectedPrevMonthToDate)}
+                    onClick={() => navigateTo({ panel: 'billing', params: { status: 'Paid' } })} />
+                  {hasCashBook && (
+                    <KpiTile icon={LuReceipt} tone="blue" label={t('money.expenses')} value={money(tot.expensesThisMonth)}
+                      trend={change(tot.expensesThisMonth, tot.expensesPrevMonthToDate)} trendGoodWhenDown
+                      sub={t('money.expensesSub')} onClick={() => setActivePanel('expenses')} />
+                  )}
+                  {hasCashBook && (
+                    <KpiTile icon={LuPiggyBank} tone={tot.netThisMonth < 0 ? 'red' : 'gold'} label={t(tot.netThisMonth < 0 ? 'money.netLoss' : 'money.net')}
+                      value={money(Math.abs(tot.netThisMonth))} sub={t('money.netSub')} onClick={() => setActivePanel('expenses')} />
+                  )}
+                  <KpiTile icon={LuCircleAlert} tone="amber" label={t('col.outstanding')} value={money(tot.outstanding)} sub={tot.outstanding > 0 ? t('money.outstandingSub') : t('kpi.nothingDue')} onClick={() => goBookings('Dues')} />
+                </>
+              )
+              return (
+                <>
+                  <StatStrip>{tiles(formatCurrency)}</StatStrip>
+                  <div className="grid grid-cols-2 gap-2.5 xl:hidden">{tiles(formatCurrencyCompact)}</div>
+                </>
+              )
+            })()}
+          </section>
+
+          {/* Occupancy hero + tonight's operating figures. The strips (two rows of
+              two) show from xl and deep-link to the active property's pages;
+              below xl only the hero stays, full width. */}
           <section className="grid gap-4 xl:grid-cols-[300px_1fr]" aria-label={t('keyFigures')}>
             <HeroOccupancy totals={tot} accent={accent} />
             <div className="hidden xl:flex flex-col gap-3 min-w-0">
               <StatStrip className="flex-1">
-                <KpiTile icon={LuBedDouble} tone="gold" label={t('col.adr')} value={tot.adr ? formatCurrency(tot.adr) : '—'} sub={t('kpi.adrSub')} onClick={goReports} />
-                <KpiTile icon={LuTrendingUp} tone="blue" label={t('col.revpar')} value={tot.revpar ? formatCurrency(tot.revpar) : '—'} sub={t('kpi.revparSub')} onClick={goReports} />
                 <KpiTile icon={LuUsers} tone="green" label={t('kpi.inHouse')} value={tot.inHouse} sub={t('kpi.inHouseSub', { count: tot.occupied })} onClick={() => goBookings('CheckedIn')} />
+                <KpiTile icon={LuLogIn} tone="purple" label={t('kpi.arrivals')} value={tot.arrivalsToday} sub={t('kpi.arrivalsSub', { count: tot.departuresToday })} onClick={() => goBookings('Upcoming')} />
               </StatStrip>
               <StatStrip className="flex-1">
-                <KpiTile icon={LuLogIn} tone="purple" label={t('kpi.arrivals')} value={tot.arrivalsToday} sub={t('kpi.arrivalsSub', { count: tot.departuresToday })} onClick={() => goBookings('Upcoming')} />
-                <KpiTile icon={LuWallet} tone="green" label={t('kpi.collected')} value={formatCurrency(tot.collectedThisMonth)} sub={t('kpi.collectedSub', { amount: formatCurrency(tot.collectedToday) })} onClick={() => navigateTo({ panel: 'billing', params: { status: 'Paid' } })} />
-                <KpiTile icon={LuCircleAlert} tone="amber" label={t('col.outstanding')} value={formatCurrency(tot.outstanding)} sub={tot.outstanding > 0 ? t('kpi.outstandingSub') : t('kpi.nothingDue')} onClick={() => goBookings('Dues')} />
+                <KpiTile icon={LuBedDouble} tone="gold" label={t('col.adr')} value={tot.adr ? formatCurrency(tot.adr) : '—'} sub={t('kpi.adrSub')} onClick={goReports} />
+                <KpiTile icon={LuTrendingUp} tone="blue" label={t('col.revpar')} value={tot.revpar ? formatCurrency(tot.revpar) : '—'} sub={t('kpi.revparSub')} onClick={goReports} />
               </StatStrip>
             </div>
+          </section>
+
+          {/* The chosen month against the one before: property by property
+              (several properties) or day by day (one), beside the totals. */}
+          <section className="grid gap-4 lg:grid-cols-[1fr_380px]">
+            {comparing
+              ? <ByPropertyChart properties={inView} period={view} accent={accent} second={second} onOpen={open} />
+              : <CumulativeChart daily={tot.daily || []} period={view} accent={accent} second={second} />}
+            <MonthCompareCard view={tot} period={view} accent={accent} second={second} />
+          </section>
+          {comparing && (
+            <section className="grid gap-4 lg:grid-cols-[1fr_380px]">
+              <CumulativeChart daily={tot.daily || []} period={view} accent={accent} second={second} />
+              <AttentionList items={attention} onOpen={open} />
+            </section>
+          )}
+          <section className="grid gap-4 lg:grid-cols-[1fr_380px]">
+            <MonthlyChart months={tot.monthly || []} accent={accent} second={second} />
+            <PaymentMethodsCard methods={tot.paymentMethods || []} accent={accent} month={view.month} />
           </section>
 
           {/* Forecast + room status */}
@@ -1132,15 +1539,14 @@ export default function Portfolio() {
           </section>
 
           {/* Money */}
-          <section className="grid gap-4 lg:grid-cols-[1fr_340px]">
+          <section className={`grid gap-4 ${comparing ? '' : 'lg:grid-cols-[1fr_340px]'}`}>
             <CollectionsChart series={tot.collections || []} accent={accent} trend={period.trend} onTrend={(v) => changePeriod({ trend: v })} />
-            <PaymentMethodsCard methods={tot.paymentMethods || []} accent={accent} />
+            {!comparing && <AttentionList items={attention} onOpen={open} />}
           </section>
 
           {/* Room types + attention */}
-          <section className="grid gap-4 lg:grid-cols-[1fr_340px]">
+          <section>
             <RoomTypesCard types={tot.roomTypes || []} accent={accent} />
-            <AttentionList items={attention} onOpen={open} />
           </section>
 
           {/* Comparison — combined view only */}

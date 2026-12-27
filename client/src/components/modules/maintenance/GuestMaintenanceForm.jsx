@@ -8,7 +8,7 @@ import GuestLanguageToggle from '../portal/GuestLanguageToggle'
 // Mobile-first; intentionally renders outside the authenticated app shell, so it
 // carries its own language toggle.
 
-const CATEGORIES = ['Plumbing', 'Electrical', 'HVAC', 'Furniture', 'Housekeeping', 'Other']
+const CATEGORIES = ['Plumbing', 'Electrical', 'HVAC', 'Furniture', 'Appliances', 'WiFi', 'Housekeeping', 'Other']
 
 function getToken() {
   if (typeof window === 'undefined') return ''

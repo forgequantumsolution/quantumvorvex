@@ -7,6 +7,9 @@ import { formatCurrency } from '../../../utils/format'
 import NameFields from './NameFields'
 import { joinPhones, phoneErrors, splitPhones, joinNames, nameErrors, splitNames } from '../../../utils/booking'
 
+// How an advance can be paid; labels come from bookings:methods.<value>.
+const PAY_METHODS = ['cash', 'upi', 'card', 'bank_transfer', 'cheque']
+
 const DAY_MS = 86400000
 
 // Values go to the server; labels come from bookings:sources.<value>.
@@ -58,6 +61,8 @@ const from = (b) => ({
   taxRate: b.taxRate ?? 0,
   extraCharges: b.extraCharges ?? 0,
   advance: b.advance ?? 0,
+  advanceMethod: b.advanceMethod || 'cash',
+  advanceReference: b.advanceReference || '',
   securityDeposit: b.securityDeposit ?? 0,
   source: b.source || 'walk_in',
   specialRequests: b.specialRequests || '',
@@ -92,10 +97,12 @@ export default function EditBookingModal({ isOpen, booking, submitting = false, 
     if (!values) return null
     const rate = Number(values.roomRate) || 0
     const units = isMonthly ? Number(values.months) || 0 : nights(values.fromDate, values.toDate)
-    const gross = Math.max(0, rate * units - (Number(values.discount) || 0))
+    // After a room change, time in the earlier rooms keeps their rates.
+    const subtotal = (booking?.lockedCharge || 0) + rate * Math.max(0, units - (booking?.lockedUnits || 0))
+    const gross = Math.max(0, subtotal - (Number(values.discount) || 0))
     const total = gross + (Number(values.extraCharges) || 0)
     return { units, total, balance: total - (Number(values.advance) || 0) }
-  }, [values, isMonthly])
+  }, [values, isMonthly, booking])
 
   if (!isOpen || !booking || !values) return null
 
@@ -138,6 +145,11 @@ export default function EditBookingModal({ isOpen, booking, submitting = false, 
       roomRate: Number(values.roomRate) || 0,
       taxRate: Number(values.taxRate) || 0,
       advance: Number(values.advance) || 0,
+      // The method can be corrected until check-in logs the advance as a payment.
+      ...(!booking.guestId && Number(values.advance) > 0 && {
+        advanceMethod: values.advanceMethod,
+        advanceReference: values.advanceMethod === 'cash' ? null : values.advanceReference.trim() || null,
+      }),
       ...(tenancy
         ? { securityDeposit: Number(values.securityDeposit) || 0 }
         : { discount: Number(values.discount) || 0, extraCharges: Number(values.extraCharges) || 0 }),
@@ -208,6 +220,16 @@ export default function EditBookingModal({ isOpen, booking, submitting = false, 
           <Field label={t('edit.gstPct')} type="number" min="0" max="30" value={values.taxRate} onChange={set('taxRate')} />
           <Field label={t('edit.advanceReceived')} type="number" min="0" value={values.advance}
                  onChange={set('advance')} />
+          {!booking.guestId && Number(values.advance) > 0 && (
+            <>
+              <Field className="col-span-2" label={t('form.advanceMethod')} value={values.advanceMethod} onChange={set('advanceMethod')}
+                     options={PAY_METHODS.map((value) => ({ value, label: t(`methods.${value}`) }))} />
+              {values.advanceMethod !== 'cash' && (
+                <Field className="col-span-2" label={t('rent.reference')} value={values.advanceReference} onChange={set('advanceReference')}
+                       placeholder={t('rent.referencePlaceholder')} maxLength={100} />
+              )}
+            </>
+          )}
           <Field className="col-span-2" label={t('edit.deposit')} type="number" min="0" value={values.securityDeposit}
                  onChange={set('securityDeposit')} hint={t('edit.depositHint')} />
           <Field className="col-span-2 sm:col-span-4" label={t('form.notes')} textarea value={values.notes}
@@ -232,6 +254,16 @@ export default function EditBookingModal({ isOpen, booking, submitting = false, 
                  onChange={set('extraCharges')} />
           <Field className="col-span-2" label={t('edit.advancePaid')} type="number" min="0" value={values.advance}
                  onChange={set('advance')} hint={t('edit.advanceHint')} />
+          {!booking.guestId && Number(values.advance) > 0 && (
+            <>
+              <Field className="col-span-2" label={t('form.advanceMethod')} value={values.advanceMethod} onChange={set('advanceMethod')}
+                     options={PAY_METHODS.map((value) => ({ value, label: t(`methods.${value}`) }))} />
+              {values.advanceMethod !== 'cash' && (
+                <Field className="col-span-2" label={t('rent.reference')} value={values.advanceReference} onChange={set('advanceReference')}
+                       placeholder={t('rent.referencePlaceholder')} maxLength={100} />
+              )}
+            </>
+          )}
           <Field className="col-span-2 sm:col-span-4" label={t('form.notes')} textarea value={values.notes}
                  onChange={set('notes')} placeholder={t('form.internalNotes')} />
         </Section>

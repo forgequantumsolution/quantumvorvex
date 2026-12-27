@@ -7,6 +7,8 @@ import BookingForm from './BookingForm'
 import CancelModal from '../cancellations/CancelModal'
 import CheckOutModal from '../checkout/CheckOutModal'
 import ExtendStayModal from './ExtendStayModal'
+import ChangeRoomModal from './ChangeRoomModal'
+import PaymentNoteModal from './PaymentNoteModal'
 import EditBookingModal from './EditBookingModal'
 import BookingDocumentsModal from './BookingDocumentsModal'
 import InvoiceModal from './InvoiceModal'
@@ -124,6 +126,8 @@ export default function Bookings() {
   const [rentTarget, setRentTarget] = useState(null)
   const [refundTarget, setRefundTarget] = useState(null)
   const [extendTarget, setExtendTarget] = useState(null)
+  const [moveTarget, setMoveTarget] = useState(null)
+  const [payNoteTarget, setPayNoteTarget] = useState(null)
   const [editTarget, setEditTarget] = useState(null)
   const [docsTarget, setDocsTarget] = useState(null)   // booking whose uploads are open
   const [invoiceTarget, setInvoiceTarget] = useState(null)
@@ -394,9 +398,9 @@ export default function Bookings() {
     }
   }
 
-  const handleCancel = async ({ id, reason }) => {
+  const handleCancel = async ({ id, ...details }) => {
     const b = bookings.find((x) => x.id === id)
-    await runAction(id, () => bookingsApi.cancel(id, { reason }), t('toast.cancelled', { no: b?.bookingNo || '' }), 'error')
+    await runAction(id, () => bookingsApi.cancel(id, details), t('toast.cancelled', { no: b?.bookingNo || '' }), 'error')
     setCancelTarget(null)
   }
 
@@ -469,6 +473,8 @@ export default function Bookings() {
             onConfirm={handleConfirm}
             onCancel={setCancelTarget}
             onExtend={setExtendTarget}
+            onMove={setMoveTarget}
+            onPayNote={setPayNoteTarget}
             onRent={setRentTarget}
             onRefund={setRefundTarget}
             onInvoice={setInvoiceTarget}
@@ -532,6 +538,24 @@ export default function Bookings() {
           submitting={busyId === extendTarget.id}
           onClose={() => setExtendTarget(null)}
           onConfirm={handleExtend}
+        />
+      )}
+      {payNoteTarget && (
+        <PaymentNoteModal
+          booking={payNoteTarget}
+          onSaved={() => toast(t('toast.payNoteSaved'))}
+          onClose={(changed) => { setPayNoteTarget(null); if (changed) reload() }}
+        />
+      )}
+      {moveTarget && (
+        <ChangeRoomModal
+          booking={moveTarget}
+          onClose={() => setMoveTarget(null)}
+          onChanged={(_, place) => {
+            toast(t('toast.roomChanged', { name: moveTarget.guestName.split(',')[0], place }))
+            setMoveTarget(null)
+            reload()
+          }}
         />
       )}
       {refundTarget && (

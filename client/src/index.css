@@ -30,6 +30,7 @@
     /* Chart marks: brand gold is only 2.3:1 on white, so data marks use a deeper
        step that clears 3:1 (validated). Dark mode uses the brand gold itself. */
     --chart-accent: #a8862e;
+    --chart-series2: #2563eb;
     --chart-track: rgba(168,134,46,0.14);
     --green: #16a34a;
     --green-bg: #dcfce7;
@@ -60,6 +61,7 @@
     --main-bg: #0f0f0d;
     --surface: #1a1a18;
     --chart-accent: #c9a84c;
+    --chart-series2: #5b8def;
     --chart-track: rgba(201,168,76,0.16);
     --surface2: #222220;
     --border: #2e2e2c;
@@ -600,7 +602,8 @@
     --main-bg: #ffffff; --surface: #ffffff; --surface2: #faf8f2;
     --border: #efece3; --border2: #e2dccc;
     --text: #1a1712; --text2: #5c564a; --text3: #9c9484;
-    --chart-accent: #a8862e; --chart-track: rgba(168,134,46,0.14);
+    --chart-accent: #a8862e;
+    --chart-series2: #2563eb; --chart-track: rgba(168,134,46,0.14);
     --green-bg: #dcfce7; --green-text: #15803d;
     --red-bg: #fee2e2; --red-text: #b91c1c;
     --amber-bg: #fef3c7; --amber-text: #b45309;

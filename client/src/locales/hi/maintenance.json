@@ -1,7 +1,7 @@
 {
   "title": "रखरखाव",
-  "subtitle": "कमरों की समस्याएँ, मरम्मत और उनकी स्थिति",
-  "searchPlaceholder": "कमरा, शीर्षक, श्रेणी खोजें",
+  "subtitle": "मरम्मत, कमरे की समस्याएँ और नियोजित काम",
+  "searchPlaceholder": "कमरा, जगह, शीर्षक, स्टाफ़ खोजें",
   "newTicket": "नया टिकट",
   "tickets": "टिकट",
   "shown": "{{total}} में से {{count}} दिख रहे हैं",
@@ -12,12 +12,14 @@
   "deleteTicket": "टिकट हटाएँ",
   "stats": {
     "total": "कुल टिकट",
-    "urgent": "अर्जेंट, अनसुलझे"
+    "urgent": "अर्जेंट, अनसुलझे",
+    "overdue": "समय से देर"
   },
   "status": {
     "Open": "खुला",
     "In Progress": "काम जारी",
-    "Resolved": "हल हुआ"
+    "Resolved": "हल हुआ",
+    "On Hold": "रुका हुआ"
   },
   "priority": {
     "Low": "कम",
@@ -31,13 +33,19 @@
     "HVAC": "AC / वेंटिलेशन",
     "Furniture": "फ़र्नीचर",
     "Housekeeping": "हाउसकीपिंग",
-    "Other": "अन्य"
+    "Other": "अन्य",
+    "Appliances": "उपकरण",
+    "WiFi": "वाई-फ़ाई / इंटरनेट",
+    "Pest Control": "कीट नियंत्रण",
+    "Civil": "सिविल / पेंटिंग",
+    "Safety": "सुरक्षा"
   },
   "reporter": {
     "Front Desk": "फ्रंट डेस्क",
     "Housekeeping": "हाउसकीपिंग",
     "Guest": "अतिथि",
-    "Manager": "मैनेजर"
+    "Manager": "मैनेजर",
+    "Planned work": "नियोजित काम"
   },
   "empty": {
     "noMatch": "कोई मिलता टिकट नहीं",
@@ -52,7 +60,10 @@
     "marked": "टिकट की स्थिति: {{status}}",
     "updateFailed": "अपडेट नहीं हो सका",
     "deleted": "टिकट {{ticketNo}} हटाया गया",
-    "deleteFailed": "टिकट नहीं हटाया जा सका"
+    "deleteFailed": "टिकट नहीं हटाया जा सका",
+    "createdAt": "{{place}} के लिए टिकट {{ticketNo}} बना",
+    "saved": "टिकट सेव हुआ",
+    "resolved": "टिकट {{ticketNo}} हल हुआ"
   },
   "delete": {
     "title": "टिकट हटाएँ",
@@ -74,8 +85,29 @@
     "descriptionPlaceholder": "समस्या का विवरण…",
     "priority": "प्राथमिकता",
     "assignTo": "किसे सौंपें",
-    "assignPlaceholder": "टेक्नीशियन (वैकल्पिक)",
-    "reportedBy": "किसने बताया"
+    "assignPlaceholder": "स्टाफ़ या तकनीशियन (वैकल्पिक)",
+    "reportedBy": "किसने बताया",
+    "where": "समस्या कहाँ है?",
+    "where_room": "कमरा / बेड",
+    "where_area": "साझा जगह",
+    "occupied": "भरा हुआ",
+    "bed": "बेड",
+    "wholeRoom": "पूरा कमरा",
+    "area": "जगह",
+    "areaOther": "अन्य (लिखें)",
+    "areaName": "जगह का नाम",
+    "areaPlaceholder": "जैसे स्टोर रूम",
+    "areaRequired": "जगह का नाम लिखें",
+    "dueAt": "कब तक ठीक करना है",
+    "dueHint": {
+      "Urgent": "खाली छोड़ने पर: अभी से 4 घंटे",
+      "High": "खाली छोड़ने पर: अभी से 1 दिन",
+      "Medium": "खाली छोड़ने पर: अभी से 3 दिन",
+      "Low": "खाली छोड़ने पर: अभी से 7 दिन"
+    },
+    "blockRoom": "इस कमरे को सेवा से बाहर करें",
+    "blockHint": "टिकट हल होने तक कमरा बुक नहीं होगा। छोटी मरम्मत के लिए बंद रखें।",
+    "blockOccupied": "इस कमरे में मेहमान ठहरे हैं, इसलिए इसे सेवा से बाहर नहीं किया जा सकता।"
   },
   "guest": {
     "title": "समस्या बताएँ",
@@ -96,6 +128,130 @@
     "footer": "लॉगिन की ज़रूरत नहीं · स्टाफ़ को सूचना मिल जाएगी"
   },
   "tabs": {
-    "urgent": "अर्जेंट"
+    "urgent": "अर्जेंट",
+    "overdue": "समय से देर"
+  },
+  "bedNo": "बेड {{bed}}",
+  "commonArea": "साझा जगह",
+  "roomBlocked": "कमरा सेवा से बाहर",
+  "filter": {
+    "allCategories": "सभी श्रेणियाँ",
+    "everyone": "सभी स्टाफ़"
+  },
+  "area": {
+    "Reception": "रिसेप्शन",
+    "Lobby": "लॉबी",
+    "Corridor": "गलियारा",
+    "Staircase": "सीढ़ियाँ",
+    "Lift": "लिफ़्ट",
+    "Kitchen": "रसोई",
+    "Dining hall": "भोजन कक्ष",
+    "Common washroom": "साझा शौचालय",
+    "Terrace": "छत",
+    "Parking": "पार्किंग",
+    "Water tank": "पानी की टंकी",
+    "Generator": "जनरेटर",
+    "Laundry": "लॉन्ड्री",
+    "Garden": "बगीचा",
+    "Whole building": "पूरी इमारत"
+  },
+  "frequency": {
+    "Weekly": "हर हफ़्ते",
+    "Fortnightly": "हर 2 हफ़्ते",
+    "Monthly": "हर महीने",
+    "Quarterly": "हर 3 महीने",
+    "Half-Yearly": "हर 6 महीने",
+    "Yearly": "हर साल"
+  },
+  "due": {
+    "by": "{{date}} तक ठीक करें",
+    "fixed": "{{date}} को ठीक हुआ",
+    "overdueH": "{{n}} घंटे देर",
+    "overdueD_one": "{{count}} दिन देर",
+    "overdueD_other": "{{count}} दिन देर"
+  },
+  "resolve": {
+    "title": "हल हुआ चिह्नित करें",
+    "confirm": "हल हुआ",
+    "work": "क्या काम किया गया",
+    "workPlaceholder": "जैसे नल का वॉशर बदला",
+    "required": "लिखें कि क्या काम किया गया",
+    "costInvalid": "खर्च ऋणात्मक नहीं हो सकता",
+    "cost": "खर्च (₹)",
+    "costHint": "सामान और मज़दूरी। कुछ खर्च नहीं हुआ तो खाली छोड़ें।",
+    "vendor": "किसे भुगतान किया",
+    "vendorPlaceholder": "दुकान या तकनीशियन",
+    "addExpense": "यह खर्च ख़र्चों में जोड़ें",
+    "addExpenseHint": "कैश बुक में सेव होता है, दोबारा भरना नहीं पड़ता।",
+    "expenseCategory": "खर्च की श्रेणी",
+    "paymentMode": "भुगतान का तरीका",
+    "paidFrom": "कहाँ से भुगतान",
+    "alreadyInExpenses": "इस टिकट का खर्च पहले से ख़र्चों में है। यहाँ बदलने से वह एंट्री नहीं बदलेगी।",
+    "unblocks": "हल होते ही कमरा फिर सेवा में आ जाएगा।",
+    "mode": {
+      "cash": "नकद",
+      "upi": "UPI",
+      "bank": "बैंक ट्रांसफ़र",
+      "card": "कार्ड",
+      "cheque": "चेक"
+    },
+    "from": {
+      "reception": "रिसेप्शन का नकद",
+      "owner": "मालिक",
+      "bank": "बैंक खाता"
+    }
+  },
+  "detail": {
+    "reported": "{{by}} ने {{date}} को बताया",
+    "save": "बदलाव सेव करें",
+    "workDone": "किया गया काम",
+    "cost": "खर्च",
+    "inExpenses": "ख़र्चों में",
+    "vendor": "किसे भुगतान किया",
+    "started": "शुरू",
+    "resolvedAt": "हल हुआ",
+    "activity": "नोट और इतिहास",
+    "addNote": "नोट जोड़ें",
+    "notePlaceholder": "अपडेट लिखें, जैसे पार्ट का इंतज़ार है",
+    "noActivity": "अभी कुछ दर्ज नहीं है।"
+  },
+  "planned": {
+    "title": "नियोजित काम",
+    "subtitle": "बार-बार होने वाले काम और उनकी अगली तारीख़",
+    "newTask": "नया काम",
+    "newTitle": "नया नियोजित काम",
+    "editTitle": "नियोजित काम बदलें",
+    "formHint": "बार-बार होने वाला काम, जैसे AC सर्विस या कीट नियंत्रण",
+    "task": "काम",
+    "taskPlaceholder": "जैसे पानी की टंकी की सफ़ाई",
+    "where": "कहाँ लागू",
+    "wherePlaceholder": "सभी कमरे, कमरे का प्रकार या कोई जगह",
+    "allRooms": "सभी कमरे",
+    "frequency": "कितनी बार",
+    "nextDue": "अगली तारीख़",
+    "lastDone": "पिछली बार",
+    "done": "हो गया",
+    "createTicket": "टिकट बनाएँ",
+    "dueToday": "आज करना है",
+    "dueIn_one": "{{count}} दिन में",
+    "dueIn_other": "{{count}} दिन में",
+    "overdue_one": "{{count}} दिन देर",
+    "overdue_other": "{{count}} दिन देर",
+    "ticketOpen": "टिकट {{ticketNo}} खुला है",
+    "empty": "अभी कोई नियोजित काम नहीं",
+    "emptyHint": "बार-बार होने वाले काम जोड़ें, जैसे AC सर्विस, कीट नियंत्रण या टंकी की सफ़ाई।",
+    "deleteTitle": "नियोजित काम हटाएँ",
+    "deleteMsg": "\"{{task}}\" हटाएँ? यह आगे देय नहीं दिखेगा।",
+    "err": {
+      "task": "काम लिखें",
+      "where": "लिखें कि कहाँ लागू है",
+      "nextDue": "अगली तारीख़ चुनें"
+    },
+    "toast": {
+      "done": "{{task}} हो गया। अगली तारीख़ तय हुई।",
+      "ticket": "टिकट {{ticketNo}} बना",
+      "saved": "काम सेव हुआ",
+      "deleted": "काम हटाया गया"
+    }
   }
 }

@@ -33,6 +33,10 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export const FORECAST_OPTIONS = [7, 14, 30]
 export const TREND_OPTIONS = ['7', '30', '90', 'month']
 export const FORECAST_DAYS = 14
+// How far back the dashboard's month filter goes (this month included).
+export const MONTH_CHOICES = 12
+// Calendar months in the revenue / expenses trend, this month included.
+export const MONTHS_BACK = 6
 export const TREND_DAYS = 30
 const LIVE_BOOKING = ['Pending', 'Confirmed', 'CheckedIn']
 const round2 = (n) => Math.round(n * 100) / 100
@@ -65,25 +69,44 @@ const nightlyRate = (stayType, rate) => (stayType === 'monthly' ? (rate || 0) / 
 // outstanding = unpaid invoices + what hotel stays still owe (those are billed
 // on the booking, with no invoice row; tenancies bill through invoices).
 // `forecastDays` nights ahead; `trendDays` days of collections ending today.
-async function propertyStats({ forecastDays = FORECAST_DAYS, trendDays = TREND_DAYS } = {}) {
+// monthly[i] = revenue, expenses and other income per calendar month (oldest
+// first); the *PrevMonthToDate figures cover last month up to the same day, so
+// this month so far can be compared like for like.
+async function propertyStats({ forecastDays = FORECAST_DAYS, trendDays = TREND_DAYS, withExpenses = false, month = null } = {}) {
   const now = new Date()
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0)
   const dayEnd = new Date(dayStart.getTime() + DAY_MS)
   const horizon = new Date(dayStart.getTime() + forecastDays * DAY_MS)
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  // The month the money figures cover: this one (so far) unless an earlier one
+  // was asked for, which is then taken whole.
+  const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+  const monthStart = month || thisMonthStart
+  const partial = monthStart.getTime() === thisMonthStart.getTime()
+  const monthEnd = partial ? dayEnd : new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1)
   const trendStart = new Date(dayStart.getTime() - (trendDays - 1) * DAY_MS)
+  // The month before, for comparison. Against this month so far it stops at the
+  // same day of the month (the 31st against a 30-day month stops at its end), so
+  // the two are like for like; against a finished month it is taken whole.
+  const prevMonthStart = new Date(monthStart.getFullYear(), monthStart.getMonth() - 1, 1)
+  const prevMonthCut = partial
+    ? new Date(Math.min(new Date(now.getFullYear(), now.getMonth() - 1, now.getDate() + 1).getTime(), monthStart.getTime()))
+    : monthStart
+  // The MONTHS_BACK calendar months ending with the chosen one, for the money trend.
+  const historyStart = new Date(monthStart.getFullYear(), monthStart.getMonth() - (MONTHS_BACK - 1), 1)
+  // Cash-book rows that count: paid, not deleted (as in the Expenses module).
+  const paidExpense = { deletedAt: null, status: 'paid' }
 
   // method 'advance' = credit already received, applied to a rent invoice: not new money.
   const counted = { method: { not: 'advance' }, OR: [{ invoiceId: null }, { invoice: { deletedAt: null } }] }
   const [roomList, recentPayments, methodTotals, inHouseRooms, inHouse, arrivalsToday, departuresToday, monthPayments, todayPayments, open, liveBookings, activeGuests, stayDues] = await Promise.all([
     prisma.room.findMany({ where: { deletedAt: null }, select: { id: true, status: true, type: { select: { name: true } } } }),
     prisma.payment.findMany({ where: { createdAt: { gte: trendStart }, ...counted }, select: { amount: true, type: true, createdAt: true } }),
-    prisma.payment.groupBy({ by: ['method'], where: { createdAt: { gte: monthStart }, type: { not: 'refund' }, ...counted }, _sum: { amount: true } }),
+    prisma.payment.groupBy({ by: ['method'], where: { createdAt: { gte: monthStart, lt: monthEnd }, type: { not: 'refund' }, ...counted }, _sum: { amount: true } }),
     prisma.booking.findMany({ where: { status: 'CheckedIn', deletedAt: null, room: { deletedAt: null } }, select: { roomId: true }, distinct: ['roomId'] }),
     prisma.booking.findMany({ where: { status: 'CheckedIn', deletedAt: null }, select: { stayType: true, roomRate: true } }),
     prisma.booking.count({ where: { status: { in: ['Pending', 'Confirmed'] }, deletedAt: null, fromDate: { gte: dayStart, lt: dayEnd } } }),
     prisma.booking.count({ where: { status: 'CheckedIn', deletedAt: null, toDate: { gte: dayStart, lt: dayEnd } } }),
-    prisma.payment.groupBy({ by: ['type'], where: { createdAt: { gte: monthStart }, ...counted }, _sum: { amount: true } }),
+    prisma.payment.groupBy({ by: ['type'], where: { createdAt: { gte: monthStart, lt: monthEnd }, ...counted }, _sum: { amount: true } }),
     prisma.payment.groupBy({ by: ['type'], where: { createdAt: { gte: dayStart }, ...counted }, _sum: { amount: true } }),
     prisma.invoice.aggregate({ where: { status: { not: 'Paid' }, deletedAt: null }, _sum: { total: true, amountPaid: true } }),
     prisma.booking.findMany({
@@ -99,6 +122,16 @@ async function propertyStats({ forecastDays = FORECAST_DAYS, trendDays = TREND_D
       where: { status: { in: ['Confirmed', 'CheckedIn', 'CheckedOut'] }, deletedAt: null, balance: { gt: 0 } },
       select: { balance: true, stayType: true, months: true },
     }),
+  ])
+  const [prevPayments, historyPayments, expenseRows, unpaidBills] = await Promise.all([
+    prisma.payment.groupBy({ by: ['type'], where: { createdAt: { gte: prevMonthStart, lt: prevMonthCut }, ...counted }, _sum: { amount: true } }),
+    prisma.payment.findMany({ where: { createdAt: { gte: historyStart, lt: monthEnd }, ...counted }, select: { amount: true, type: true, createdAt: true } }),
+    withExpenses
+      ? prisma.expense.findMany({ where: { ...paidExpense, date: { gte: historyStart, lt: monthEnd } }, select: { type: true, amount: true, date: true } })
+      : [],
+    withExpenses
+      ? prisma.expense.aggregate({ where: { deletedAt: null, status: 'unpaid', type: 'expense' }, _sum: { amount: true }, _count: true })
+      : null,
   ])
 
   // Money in minus refunds paid out, from groupBy-by-type rows.
@@ -147,7 +180,60 @@ async function propertyStats({ forecastDays = FORECAST_DAYS, trendDays = TREND_D
     if (statusOf(r) === 'occupied') byType[name].occupied += 1
   }
 
+  // Money by calendar month: guest payments less refunds, and (with access to the
+  // cash book) what was spent and any other income. net = revenue + other − spent.
+  const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  const monthly = Array.from({ length: MONTHS_BACK }, (_, i) => ({
+    month: monthKey(new Date(historyStart.getFullYear(), historyStart.getMonth() + i, 1)),
+    revenue: 0, expenses: withExpenses ? 0 : null, otherIncome: withExpenses ? 0 : null,
+  }))
+  const monthIndex = Object.fromEntries(monthly.map((m, i) => [m.month, i]))
+  // daily[d-1] = money received on day d of the chosen month and of the month
+  // before (whole, so its line runs to the end); null where that day has not
+  // happened or the month is shorter.
+  const lastDay = (start) => new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate()
+  const currentDays = partial ? now.getDate() : lastDay(monthStart)
+  const previousDays = lastDay(prevMonthStart)
+  const daily = Array.from({ length: 31 }, (_, i) => ({
+    day: i + 1, current: i < currentDays ? 0 : null, previous: i < previousDays ? 0 : null,
+  }))
+  const curKey = monthKey(monthStart), prevKey = monthKey(prevMonthStart)
+  for (const p of historyPayments) {
+    const when = new Date(p.createdAt)
+    const key = monthKey(when)
+    const amount = (p.type === 'refund' ? -1 : 1) * (p.amount || 0)
+    const m = monthly[monthIndex[key]]
+    if (m) m.revenue = round2(m.revenue + amount)
+    const d = daily[when.getDate() - 1]
+    if (key === curKey && d.current !== null) d.current = round2(d.current + amount)
+    if (key === prevKey && d.previous !== null) d.previous = round2(d.previous + amount)
+  }
+  let expensesPrevToDate = 0, otherIncomePrevToDate = 0
+  for (const e of expenseRows) {
+    const when = new Date(e.date)
+    const m = monthly[monthIndex[monthKey(when)]]
+    if (m) m[e.type === 'income' ? 'otherIncome' : 'expenses'] = round2(m[e.type === 'income' ? 'otherIncome' : 'expenses'] + e.amount)
+    if (when >= prevMonthStart && when < prevMonthCut) {
+      if (e.type === 'income') otherIncomePrevToDate += e.amount
+      else expensesPrevToDate += e.amount
+    }
+  }
+  const thisMonth = monthly[monthly.length - 1]
+  const collectedThisMonth = round2(net(monthPayments))
+
+  const collectedPrev = round2(net(prevPayments))
+
   return {
+    monthly,
+    daily,
+    collectedPrevMonthToDate: collectedPrev,
+    netPrevMonthToDate: withExpenses ? round2(collectedPrev + otherIncomePrevToDate - expensesPrevToDate) : null,
+    expensesThisMonth: thisMonth.expenses,
+    otherIncomeThisMonth: thisMonth.otherIncome,
+    expensesPrevMonthToDate: withExpenses ? round2(expensesPrevToDate) : null,
+    netThisMonth: withExpenses ? round2(collectedThisMonth + thisMonth.otherIncome - thisMonth.expenses) : null,
+    unpaidBills: withExpenses ? round2(unpaidBills._sum.amount || 0) : null,
+    unpaidBillsCount: withExpenses ? unpaidBills._count : null,
     collections,
     paymentMethods: methodTotals
       .map((m) => ({ method: m.method || 'other', amount: round2(m._sum.amount || 0) }))
@@ -166,7 +252,7 @@ async function propertyStats({ forecastDays = FORECAST_DAYS, trendDays = TREND_D
     arrivalsToday,
     departuresToday,
     collectedToday: round2(net(todayPayments)),
-    collectedThisMonth: round2(net(monthPayments)),
+    collectedThisMonth,
     outstanding: round2((open._sum.total || 0) - (open._sum.amountPaid || 0)
       + stayDues.filter((b) => !(b.stayType === 'monthly' && !b.months)).reduce((n, b) => n + b.balance, 0)),
     forecast,
@@ -193,15 +279,26 @@ export const getPortfolioSummary = async (req, res) => {
     const trend = TREND_OPTIONS.includes(String(req.query?.trend)) ? String(req.query.trend) : String(TREND_DAYS)
     // "month" = the 1st of this month up to today.
     const trendDays = trend === 'month' ? new Date().getDate() : Number(trend)
+    // ?month=YYYY-MM: the month the money figures cover, one of the last
+    // MONTH_CHOICES; anything else means this month.
+    const today = new Date()
+    const asked = /^(\d{4})-(\d{2})$/.exec(String(req.query?.month || ''))
+    const askedStart = asked ? new Date(+asked[1], +asked[2] - 1, 1) : null
+    const monthsAgo = askedStart ? (today.getFullYear() - askedStart.getFullYear()) * 12 + today.getMonth() - askedStart.getMonth() : 0
+    const month = askedStart && monthsAgo > 0 && monthsAgo < MONTH_CHOICES ? askedStart : new Date(today.getFullYear(), today.getMonth(), 1)
+    const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
     const access = await getUserAccess(req.user.userId)
     const wanted = String(req.query?.properties || '').split(',').map((x) => x.trim()).filter(Boolean)
     const accessible = (await listPropertyAccess(access))
       .filter((pa) => pa.isOwner || pa.perms.reports === 'VIEW' || pa.perms.reports === 'MANAGE')
       .filter((pa) => !wanted.length || wanted.includes(pa.property.id))
 
+    // Expenses, net and unpaid bills come from the cash book: only for people who
+    // can open it at that property. Without it those figures are null.
+    const seesExpenses = (pa) => pa.isOwner || pa.perms.expenses === 'VIEW' || pa.perms.expenses === 'MANAGE'
     const properties = await Promise.all(accessible.map(async (pa) => ({
       ...shapePropertyAccess(pa),
-      stats: await runWithProperty(pa.property.id, () => propertyStats({ forecastDays, trendDays })),
+      stats: await runWithProperty(pa.property.id, () => propertyStats({ forecastDays, trendDays, withExpenses: seesExpenses(pa), month })),
     })))
 
     // Portfolio totals cover active properties only; archived ones are history.
@@ -212,9 +309,18 @@ export const getPortfolioSummary = async (req, res) => {
     const occupied = sum((s) => s.rooms.occupied)
     const roomRevenue = sum((s) => s.roomRevenueTonight)
     const roomsSold = sum((s) => s.inHouse)
+    // Cash-book totals only when every property in view shares them — a partial
+    // sum would look like the whole portfolio's profit.
+    const allExpenses = live.length > 0 && live.every((p) => p.stats.expensesThisMonth !== null)
+    const money = (fn) => (allExpenses ? +sum(fn).toFixed(2) : null)
     res.json({
       generatedAt: new Date().toISOString(),
-      period: { forecast: forecastDays, trend, trendDays },
+      period: {
+        forecast: forecastDays, trend, trendDays,
+        month: ym(month), previousMonth: ym(new Date(month.getFullYear(), month.getMonth() - 1, 1)),
+        // true = the month is still running, so it is compared with the same days of the one before.
+        partial: month.getFullYear() === today.getFullYear() && month.getMonth() === today.getMonth(),
+      },
       properties,
       totals: {
         properties: live.length,
@@ -230,6 +336,24 @@ export const getPortfolioSummary = async (req, res) => {
         departuresToday: sum((s) => s.departuresToday),
         collectedToday: +sum((s) => s.collectedToday).toFixed(2),
         collectedThisMonth: +sum((s) => s.collectedThisMonth).toFixed(2),
+        collectedPrevMonthToDate: +sum((s) => s.collectedPrevMonthToDate).toFixed(2),
+        expensesThisMonth: money((s) => s.expensesThisMonth),
+        otherIncomeThisMonth: money((s) => s.otherIncomeThisMonth),
+        expensesPrevMonthToDate: money((s) => s.expensesPrevMonthToDate),
+        netThisMonth: money((s) => s.netThisMonth),
+        netPrevMonthToDate: money((s) => s.netPrevMonthToDate),
+        daily: Array.from({ length: 31 }, (_, i) => {
+          const of = (k) => (live.some((p) => p.stats.daily[i][k] !== null) ? +sum((s) => s.daily[i][k] || 0).toFixed(2) : null)
+          return { day: i + 1, current: of('current'), previous: of('previous') }
+        }),
+        unpaidBills: money((s) => s.unpaidBills),
+        unpaidBillsCount: allExpenses ? sum((s) => s.unpaidBillsCount) : null,
+        monthly: Array.from({ length: MONTHS_BACK }, (_, i) => ({
+          month: live[0]?.stats.monthly[i]?.month ?? null,
+          revenue: +sum((s) => s.monthly[i]?.revenue || 0).toFixed(2),
+          expenses: money((s) => s.monthly[i]?.expenses || 0),
+          otherIncome: money((s) => s.monthly[i]?.otherIncome || 0),
+        })),
         outstanding: +sum((s) => s.outstanding).toFixed(2),
         available: sum((s) => s.rooms.available),
         reserved: sum((s) => s.rooms.reserved),

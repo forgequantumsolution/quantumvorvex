@@ -119,7 +119,8 @@
     "title": "Payment methods",
     "sub": "Collected this month",
     "emptyTitle": "No payments this month",
-    "emptyText": "The split between cash, UPI, card and others appears here."
+    "emptyText": "The split between cash, UPI, card and others appears here.",
+    "subMonth": "Collected in {{month}}"
   },
   "roomTypes": {
     "title": "Occupancy by room type",
@@ -153,7 +154,9 @@
     "movementsHint": "Arrivals and departures today",
     "collected": "Collected MTD",
     "outstanding": "Outstanding",
-    "forecast": "Next 7 nights"
+    "forecast": "Next 7 nights",
+    "net": "Net MTD",
+    "netHint": "This month: collected plus other income, less expenses paid"
   },
   "band": {
     "all": "Any",
@@ -196,5 +199,54 @@
     "noMatchQuery": "No properties match “{{query}}”.",
     "noMatchFilters": "No properties match these filters.",
     "clearFilters": "Clear filters"
+  },
+  "money": {
+    "aria": "Money this month",
+    "expenses": "Expenses",
+    "expensesSub": "Paid out",
+    "net": "Net profit",
+    "netLoss": "Net loss",
+    "netSub": "Money in less expenses",
+    "outstandingSub": "Still to collect"
+  },
+  "monthly": {
+    "title_one": "Revenue and expenses · last {{count}} month",
+    "title_other": "Revenue and expenses · last {{count}} months",
+    "titleRevenue_one": "Revenue · last {{count}} month",
+    "titleRevenue_other": "Revenue · last {{count}} months",
+    "sub": "Guest payments less refunds, against what was spent",
+    "subRevenue": "Guest payments less refunds, per month",
+    "revenue": "Revenue",
+    "expenses": "Expenses",
+    "net": "Net",
+    "month": "Month",
+    "emptyTitle": "No money recorded yet",
+    "emptyText": "Monthly revenue and expenses appear here once payments and expenses are recorded."
+  },
+  "byProperty": {
+    "title": "Revenue by property",
+    "sub": "Each property beside its own month before · select a bar to open it",
+    "metricLabel": "Figure to compare"
+  },
+  "filterBar": {
+    "aria": "Dashboard filters",
+    "month": "Month",
+    "thisMonth": "{{month}} (this month)",
+    "compared": "Compared with {{prev}}",
+    "comparedPartial": "Compared with the same days of {{prev}}"
+  },
+  "compare": {
+    "title": "{{month}} against {{prev}}",
+    "sub": "Whole month beside the month before",
+    "subPartial": "Month so far beside the same days of the month before",
+    "collected": "Collected",
+    "expenses": "Expenses",
+    "net": "Net",
+    "change": "Change"
+  },
+  "cumulative": {
+    "title": "Collections through the month",
+    "sub": "Running total, day by day",
+    "day": "Day {{day}}"
   }
 }
